@@ -46,3 +46,12 @@ Thumbs.db
 .claude/settings.local.json
 playwright-report/
 test-results/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+.terraform.tfstate.lock.info

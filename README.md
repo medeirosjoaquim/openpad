@@ -60,6 +60,9 @@ Open `http://localhost:8080` (or your `PUBLIC_ORIGIN`) and sign in as `ADMIN_USE
 
 ### Deploying on Google Cloud
 
+**Terraform:** [`deploy/gcp`](deploy/gcp) provisions everything. It creates a private VPC with NAT, the Compute Engine VM with nested virtualization, Cloud SQL PostgreSQL (private IP, backups, point-in-time recovery), Secret Manager, and an HTTPS load balancer with a managed certificate and Cloud Armor. It also deploys the app automatically. See [deploy/gcp/README.md](deploy/gcp/README.md). The notes below explain the constraints it is built around.
+
+
 Firecracker needs `/dev/kvm`. On Google Cloud that means a Compute Engine VM with **nested virtualization**, or a bare-metal machine type.
 
 | Option | Firecracker (default) | Container backend |

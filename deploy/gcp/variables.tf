@@ -1,0 +1,145 @@
+variable "project_id" {
+  description = "Google Cloud project ID to deploy into."
+  type        = string
+}
+
+variable "region" {
+  description = "Region for the VM, Cloud SQL and networking."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "zone" {
+  description = "Zone for the VM. Must offer the chosen (Intel) machine type."
+  type        = string
+  default     = "us-central1-a"
+}
+
+variable "name" {
+  description = "Prefix for resource names."
+  type        = string
+  default     = "openpad"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.name))
+    error_message = "Use 2-21 lowercase letters, digits or hyphens, starting with a letter."
+  }
+}
+
+variable "domain" {
+  description = "Public hostname for OpenPad, e.g. pad.example.com. A Google-managed TLS certificate is issued for it once DNS points at the load balancer."
+  type        = string
+}
+
+variable "dns_managed_zone" {
+  description = "Optional Cloud DNS managed zone (name, not DNS name) in this project. If set, the A record for var.domain is created automatically."
+  type        = string
+  default     = ""
+}
+
+# ---------------------------------------------------------------- application
+
+variable "repo_url" {
+  description = "Git repository the VM deploys from."
+  type        = string
+  default     = "https://github.com/medeirosjoaquim/openpad.git"
+}
+
+variable "git_ref" {
+  description = "Branch, tag or commit to deploy. Pin a tag or commit for reproducible deployments."
+  type        = string
+  default     = "main"
+}
+
+variable "admin_username" {
+  description = "Username of the bootstrap admin."
+  type        = string
+  default     = "admin"
+}
+
+variable "admin_password_hash" {
+  description = "scrypt hash of the bootstrap admin password, from `npm run hash-password`. The plain password never reaches Terraform."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^scrypt[:$][0-9]+[:$][0-9]+[:$][0-9]+[:$][A-Za-z0-9+/=]+[:$][A-Za-z0-9+/=]+$", var.admin_password_hash))
+    error_message = "Expected the output of `npm run hash-password` (scrypt:N:r:p:salt:hash)."
+  }
+}
+
+# ---------------------------------------------------------------- compute
+
+variable "machine_type" {
+  description = "VM type. Firecracker needs nested virtualization, which Compute Engine supports on Intel series only (N1, N2, C2, C3, ...), not E2, AMD (N2D, C2D, C3D, T2D) or Arm."
+  type        = string
+  default     = "n2-standard-4"
+
+  validation {
+    condition     = !can(regex("^(e2|n2d|c2d|c3d|c4d|t2d|t2a|c4a|n4a)-", var.machine_type))
+    error_message = "This machine series does not support nested virtualization. Use an Intel series such as n2-standard-4."
+  }
+}
+
+variable "boot_disk_gb" {
+  description = "Boot disk size (Docker images + microVM root filesystems need ~15 GB)."
+  type        = number
+  default     = 50
+}
+
+variable "max_concurrency" {
+  description = "Concurrent code executions (each microVM uses ~350 MB, Java ~860 MB)."
+  type        = number
+  default     = 4
+}
+
+# ---------------------------------------------------------------- database
+
+variable "db_tier" {
+  description = "Cloud SQL machine tier."
+  type        = string
+  default     = "db-custom-1-3840"
+}
+
+variable "db_availability_type" {
+  description = "ZONAL, or REGIONAL for a high-availability standby."
+  type        = string
+  default     = "ZONAL"
+
+  validation {
+    condition     = contains(["ZONAL", "REGIONAL"], var.db_availability_type)
+    error_message = "Must be ZONAL or REGIONAL."
+  }
+}
+
+variable "db_disk_gb" {
+  description = "Initial Cloud SQL storage (auto-grows)."
+  type        = number
+  default     = 20
+}
+
+variable "deletion_protection" {
+  description = "Protect the Cloud SQL instance from `terraform destroy`. Set to false only when you really want to delete interview data."
+  type        = bool
+  default     = true
+}
+
+# ---------------------------------------------------------------- edge
+
+variable "enable_cloud_armor" {
+  description = "Attach a Cloud Armor policy with per-IP rate limiting to the load balancer."
+  type        = bool
+  default     = true
+}
+
+variable "rate_limit_per_minute" {
+  description = "Cloud Armor: max HTTP requests per client IP per minute (WebSocket messages are not counted)."
+  type        = number
+  default     = 1200
+}
+
+variable "labels" {
+  description = "Labels added to all resources that support them."
+  type        = map(string)
+  default     = {}
+}

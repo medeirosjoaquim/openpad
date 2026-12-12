@@ -1,0 +1,32 @@
+# Google Cloud: the app reaches Cloud SQL (private IP) through the Cloud SQL Auth Proxy, which
+# handles TLS verification and IAM authorization. Used by deploy/gcp (Terraform) on the VM:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build
+#
+# Requires in .env: CLOUDSQL_INSTANCE (project:region:instance), DB_USER, DB_PASSWORD, DB_NAME.
+services:
+  app:
+    environment:
+      DATABASE_URL: postgres://${DB_USER:?}:${DB_PASSWORD:?}@cloudsql-proxy:5432/${DB_NAME:?}
+    networks: [public, internal, db]
+    depends_on:
+      cloudsql-proxy: { condition: service_started }
+
+  cloudsql-proxy:
+    image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.28.2
+    restart: unless-stopped
+    command:
+      - --private-ip
+      - --address=0.0.0.0
+      - --port=5432
+      - --structured-logs
+      - ${CLOUDSQL_INSTANCE:?set CLOUDSQL_INSTANCE in .env}
+    # Not published on the host; only the app can reach it.
+    networks: [db]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+
+networks:
+  db: {}

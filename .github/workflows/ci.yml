@@ -40,3 +40,17 @@ jobs:
         run: ./scripts/build-runners.sh
       - name: Sandbox tests (container backend)
         run: npm test -w executor
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/gcp
+    steps:
+      - uses: actions/checkout@v7
+      - name: terraform fmt / validate
+        run: |
+          docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17.3 fmt -check -recursive
+          docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17.3 init -backend=false -input=false
+          docker run --rm -v "$PWD":/w -w /w hashicorp/terraform:1.17.3 validate
+

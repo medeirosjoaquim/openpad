@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+project_id = "my-gcp-project"
+domain     = "pad.example.com"
+
+# From the repository root:  npm run hash-password
+admin_password_hash = "scrypt:32768:8:1:...:..."
+
+# Optional
+# region           = "us-central1"
+# zone             = "us-central1-a"
+# dns_managed_zone = "example-com"        # Cloud DNS zone name, if you want Terraform to create the A record
+# git_ref          = "v1.0.0"              # pin a tag/commit for reproducible deploys
+# machine_type     = "n2-standard-4"       # Intel series only (nested virtualization)
+# db_tier          = "db-custom-1-3840"
+# db_availability_type = "REGIONAL"       # HA standby
+# deletion_protection  = true

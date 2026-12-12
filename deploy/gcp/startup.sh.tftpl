@@ -1,0 +1,91 @@
+#!/bin/bash
+# OpenPad VM bootstrap (rendered by Terraform; runs on every boot, idempotent).
+# Logs: sudo journalctl -u google-startup-scripts -e   or   /var/log/openpad-startup.log
+set -euo pipefail
+exec > >(tee -a /var/log/openpad-startup.log) 2>&1
+echo "== OpenPad startup $(date -Is)"
+
+PROJECT="${project_id}"
+REPO_URL="${repo_url}"
+GIT_REF="${git_ref}"
+DIR=/opt/openpad
+
+if [ ! -e /dev/kvm ]; then
+  echo "FATAL: /dev/kvm is missing. Nested virtualization is not enabled for this VM/machine type."
+  exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+if ! command -v docker >/dev/null 2>&1; then
+  echo "== installing Docker Engine"
+  apt-get update -q
+  apt-get install -yq ca-certificates curl git
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  . /etc/os-release
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $VERSION_CODENAME stable" \
+    > /etc/apt/sources.list.d/docker.list
+  apt-get update -q
+  apt-get install -yq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  # Unattended security updates for the host.
+  apt-get install -yq unattended-upgrades
+fi
+command -v git >/dev/null 2>&1 || apt-get install -yq git
+
+echo "== fetching $REPO_URL @ $GIT_REF"
+if [ ! -d "$DIR/.git" ]; then
+  git clone --quiet "$REPO_URL" "$DIR"
+fi
+git -C "$DIR" fetch --quiet --tags --force origin
+if git -C "$DIR" rev-parse --verify --quiet "origin/$GIT_REF" >/dev/null; then
+  git -C "$DIR" checkout --quiet --force --detach "origin/$GIT_REF"
+else
+  git -C "$DIR" checkout --quiet --force --detach "$GIT_REF"
+fi
+echo "== deploying commit $(git -C "$DIR" rev-parse --short HEAD)"
+
+# Secrets come from Secret Manager using the VM's service account (no gcloud needed).
+token() {
+  curl -fsS -H 'Metadata-Flavor: Google' \
+    http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token |
+    python3 -c 'import sys, json; print(json.load(sys.stdin)["access_token"])'
+}
+secret() {
+  curl -fsS -H "Authorization: Bearer $(token)" \
+    "https://secretmanager.googleapis.com/v1/projects/$PROJECT/secrets/${secret_prefix}-$1/versions/latest:access" |
+    python3 -c 'import sys, json, base64; print(base64.b64decode(json.load(sys.stdin)["payload"]["data"]).decode(), end="")'
+}
+
+umask 077
+cat > "$DIR/.env" <<ENV
+PUBLIC_ORIGIN=https://${domain}
+COOKIE_SECURE=true
+# Google Cloud load balancer: client IP is two hops back (X-Forwarded-For: client, lb).
+TRUST_PROXY=2
+ADMIN_USERNAME=${admin_username}
+ADMIN_PASSWORD_HASH=$(secret admin-password-hash)
+AUTH_PROVIDERS=password
+EXECUTOR_TOKEN=$(secret executor-token)
+EXECUTOR_BACKEND=firecracker
+KVM_GID=$(stat -c %g /dev/kvm)
+MAX_CONCURRENCY=${max_concurrency}
+OPENPAD_BIND=0.0.0.0
+OPENPAD_PORT=8080
+CLOUDSQL_INSTANCE=${cloudsql_instance}
+DB_NAME=${db_name}
+DB_USER=${db_user}
+DB_PASSWORD=$(secret db-password)
+ENV
+chmod 600 "$DIR/.env"
+
+cd "$DIR"
+echo "== building sandbox runner images"
+./scripts/build-runners.sh
+echo "== building Firecracker microVM assets"
+./scripts/build-microvm-assets.sh
+echo "== starting OpenPad"
+docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build --remove-orphans
+docker image prune -f >/dev/null
+docker compose -f docker-compose.yml -f docker-compose.gcp.yml ps
+echo "== OpenPad startup finished $(date -Is)"
