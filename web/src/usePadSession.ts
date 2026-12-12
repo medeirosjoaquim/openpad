@@ -175,10 +175,8 @@ export function usePadSession({ wsQuery, runUrl, initial, initialRun = null, me,
     };
   }, [wsQuery, doc, awareness]);
 
-  useEffect(() => () => {
-    awareness.destroy();
-    doc.destroy();
-  }, [doc, awareness]);
+  // No explicit doc.destroy(): child editor bindings unobserve it during their own cleanup, and the
+  // document is garbage-collected with the component.
 
   const changeLanguage = useCallback((lang: Language) => {
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify({ t: 'lang', language: lang }));

@@ -191,3 +191,35 @@ label input, label select { color: var(--text); }
 .credentials { background: var(--bg-2); border: 1px solid var(--border); border-radius: 6px; padding: 12px; margin: 0; }
 .table td.row { display: flex; }
 .yRemoteSelectionHead { position: absolute; height: 100%; box-sizing: border-box; }
+
+/* ------------------------------------------------------------ review */
+.review { max-width: 1400px; }
+.review h1 { margin: 0 0 4px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stat { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.stat .value { font-size: 20px; font-weight: 600; }
+.stat .value.good { color: var(--green); }
+.stat .value.bad { color: var(--red); }
+.review-grid { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 16px; height: 640px; }
+.review .card { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.review .card h3 { margin: 0; padding: 12px 14px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--border); }
+.timeline ul { list-style: none; margin: 0; padding: 6px 0; overflow-y: auto; flex: 1; }
+.timeline li { display: grid; grid-template-columns: 52px 110px 1fr; gap: 8px; padding: 6px 14px; font-size: 13px; align-items: baseline; }
+.timeline li.clickable { cursor: pointer; }
+.timeline li.clickable:hover, .timeline li.selected { background: var(--panel-2); }
+.timeline .t { font-family: 'JetBrains Mono', ui-monospace, monospace; color: var(--muted); font-size: 12px; }
+.timeline .who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline .who.candidate { color: var(--green); }
+.timeline .who.interviewer, .timeline .who.admin { color: var(--accent-2); }
+.timeline .ev-ended .what, .timeline .ev-reopened .what { color: var(--yellow); }
+.detail { min-height: 0; }
+.detail-body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
+.detail-editor { position: relative; flex: 1; min-height: 260px; }
+.detail-editor.half { flex: 1; min-height: 220px; }
+.detail-output { height: 240px; display: flex; border-top: 1px solid var(--border); }
+.final-block { display: flex; flex-direction: column; min-height: 300px; border-bottom: 1px solid var(--border); }
+.final-block > .muted { padding: 6px 12px; }
+.grow-input { flex: 1; }
+.pad-text { padding: 14px; }
+.notes-card { margin-top: 16px; }
+.notes-card pre { margin: 0; padding: 14px; white-space: pre-wrap; font-family: inherit; }

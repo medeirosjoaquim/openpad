@@ -1,6 +1,7 @@
 {
   "name": "@openpad/executor",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "start": "node src/index.ts",

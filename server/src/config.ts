@@ -21,6 +21,8 @@ export const config = {
   host: env.HOST ?? '0.0.0.0',
   /** Public origin, e.g. https://pad.example.com. Used for candidate links and Origin checks. */
   publicOrigin: env.PUBLIC_ORIGIN?.replace(/\/$/, '') || undefined,
+  /** PostgreSQL connection string (e.g. Cloud SQL). When unset, SQLite in DATA_DIR is used. */
+  databaseUrl: env.DATABASE_URL || undefined,
   dataDir: env.DATA_DIR ?? './data',
   webDist: env.WEB_DIST ?? new URL('../../web/dist', import.meta.url).pathname,
   /** "true", "false", a hop count ("1") or a comma-separated list of trusted proxy IPs/CIDRs. */

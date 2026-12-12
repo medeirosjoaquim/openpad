@@ -17,7 +17,7 @@ export const PasswordSchema = z.string().min(12, 'Password must be at least 12 c
 /** Any signed-in staff member (admin or interviewer). */
 export function requireStaff(db: DB) {
   return async (req: FastifyRequest, reply: FastifyReply) => {
-    const user = sessionUser(db, req.cookies[SESSION_COOKIE]);
+    const user = await sessionUser(db, req.cookies[SESSION_COOKIE]);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
     req.user = user;
   };
@@ -63,36 +63,36 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
           ? await verifyPassword(password, config.admin.passwordHash)
           : Boolean(config.admin.password) && safeEqual(password, config.admin.password!);
         if (ok) {
-          user = upsertUser(db, { provider: 'password', subject: username, username, displayName: username, role: 'admin' });
-          db.prepare("UPDATE users SET role = 'admin', disabled = 0 WHERE id = ?").run(user.id);
+          user = await upsertUser(db, { provider: 'password', subject: username, username, displayName: username, role: 'admin' });
+          await db.run("UPDATE users SET role = 'admin', disabled = 0 WHERE id = ?", user.id);
           user.role = 'admin';
         }
       } else {
         // Accounts created by an admin in the app.
-        const row = db.prepare("SELECT id, password_hash, disabled FROM users WHERE provider = 'local' AND username = ?").get(username) as LocalUserRow | undefined;
+        const row = await db.get<LocalUserRow>("SELECT id, password_hash, disabled FROM users WHERE provider = 'local' AND username = ?", username);
         const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
         if (row && ok && !row.disabled) {
-          db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now(), row.id);
-          user = db.prepare('SELECT id, username, display_name, email, provider, role FROM users WHERE id = ?').get(row.id) as unknown as User;
+          await db.run('UPDATE users SET last_login_at = ? WHERE id = ?', now(), row.id);
+          user = await db.get<User>('SELECT id, username, display_name, email, provider, role FROM users WHERE id = ?', row.id);
         }
       }
       if (!user) {
         req.log.warn({ ip: req.ip }, 'failed login');
         return reply.code(401).send({ error: 'Invalid username or password' });
       }
-      createSession(db, user, req, reply);
+      await createSession(db, user, req, reply);
       req.log.info({ user: user.username, role: user.role, ip: req.ip }, 'login');
       return { user: publicUser(user) };
     },
   );
 
   app.post('/api/auth/logout', async (req, reply) => {
-    destroySession(db, req.cookies[SESSION_COOKIE], reply);
+    await destroySession(db, req.cookies[SESSION_COOKIE], reply);
     return { ok: true };
   });
 
   app.get('/api/auth/me', async (req, reply) => {
-    const user = sessionUser(db, req.cookies[SESSION_COOKIE]);
+    const user = await sessionUser(db, req.cookies[SESSION_COOKIE]);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
     return { user: publicUser(user) };
   });
@@ -100,17 +100,17 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
   const ChangePassword = z.object({ currentPassword: z.string().min(1).max(1000), newPassword: PasswordSchema });
   app.post('/api/auth/password', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    const user = sessionUser(db, token);
+    const user = await sessionUser(db, token);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
     if (user.provider !== 'local') return reply.code(400).send({ error: 'This account is managed by the infrastructure (ADMIN_PASSWORD_HASH).' });
     const parsed = ChangePassword.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'invalid request' });
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id) as { password_hash: string | null };
-    if (!(await verifyPassword(parsed.data.currentPassword, row.password_hash ?? DUMMY_HASH))) {
+    const row = await db.get<{ password_hash: string | null }>('SELECT password_hash FROM users WHERE id = ?', user.id);
+    if (!(await verifyPassword(parsed.data.currentPassword, row?.password_hash ?? DUMMY_HASH))) {
       return reply.code(400).send({ error: 'Current password is incorrect' });
     }
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(parsed.data.newPassword), user.id);
-    destroyUserSessions(db, user.id, token);
+    await db.run('UPDATE users SET password_hash = ? WHERE id = ?', await hashPassword(parsed.data.newPassword), user.id);
+    await destroyUserSessions(db, user.id, token);
     return { ok: true };
   });
 }

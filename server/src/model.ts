@@ -51,8 +51,8 @@ export function rowToProblem(r: ProblemRow): Problem {
   };
 }
 
-export function getProblem(db: DB, id: string): Problem | undefined {
-  const row = db.prepare('SELECT * FROM problems WHERE id = ?').get(id) as ProblemRow | undefined;
+export async function getProblem(db: DB, id: string): Promise<Problem | undefined> {
+  const row = await db.get<ProblemRow>('SELECT * FROM problems WHERE id = ?', id);
   return row ? rowToProblem(row) : undefined;
 }
 
@@ -80,6 +80,7 @@ export interface PadRow {
   created_at: number;
   updated_at: number;
   ended_at: number | null;
+  started_at: number | null;
 }
 
 export interface Pad {
@@ -100,6 +101,8 @@ export interface Pad {
   createdAt: number;
   updatedAt: number;
   endedAt: number | null;
+  /** First time the candidate joined. */
+  startedAt: number | null;
 }
 
 export function rowToPad(r: PadRow): Pad {
@@ -120,6 +123,7 @@ export function rowToPad(r: PadRow): Pad {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     endedAt: r.ended_at,
+    startedAt: r.started_at ?? null,
   };
 }
 

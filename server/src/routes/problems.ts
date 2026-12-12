@@ -8,12 +8,13 @@ import { CodeSchema, getProblem, LanguageSchema, ProblemInputSchema, rowToProble
 
 const TryBody = z.object({ language: LanguageSchema, mode: z.enum(['run', 'test']), code: CodeSchema, tests: CodeSchema.default('') });
 
-export function insertProblem(db: DB, p: ProblemInput): string {
+export async function insertProblem(db: DB, p: ProblemInput): Promise<string> {
   const id = randomUUID();
   const t = now();
-  db.prepare(
+  await db.run(
     'INSERT INTO problems (id, title, description, difficulty, languages, tests_visible, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, p.title, p.description, p.difficulty, JSON.stringify(p.languages), p.testsVisible ? 1 : 0, t, t);
+    id, p.title, p.description, p.difficulty, JSON.stringify(p.languages), p.testsVisible ? 1 : 0, t, t,
+  );
   return id;
 }
 
@@ -34,7 +35,7 @@ export async function problemRoutes(app: FastifyInstance, { db, executor }: { db
   });
 
   app.get('/api/problems', async () => {
-    const rows = db.prepare('SELECT * FROM problems ORDER BY updated_at DESC').all() as unknown as Parameters<typeof rowToProblem>[0][];
+    const rows = await db.all<Parameters<typeof rowToProblem>[0]>('SELECT * FROM problems ORDER BY updated_at DESC');
     return {
       problems: rows.map((r) => {
         const p = rowToProblem(r);
@@ -46,12 +47,12 @@ export async function problemRoutes(app: FastifyInstance, { db, executor }: { db
   app.post('/api/problems', async (req, reply) => {
     const parsed = ProblemInputSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid problem', details: parsed.error.issues });
-    const id = insertProblem(db, parsed.data);
-    return reply.code(201).send({ problem: getProblem(db, id) });
+    const id = await insertProblem(db, parsed.data);
+    return reply.code(201).send({ problem: await getProblem(db, id) });
   });
 
   app.get<{ Params: { id: string } }>('/api/problems/:id', async (req, reply) => {
-    const p = getProblem(db, req.params.id);
+    const p = await getProblem(db, req.params.id);
     if (!p) return reply.code(404).send({ error: 'not found' });
     return { problem: p };
   });
@@ -60,15 +61,16 @@ export async function problemRoutes(app: FastifyInstance, { db, executor }: { db
     const parsed = ProblemInputSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid problem', details: parsed.error.issues });
     const p = parsed.data;
-    const res = db
-      .prepare('UPDATE problems SET title = ?, description = ?, difficulty = ?, languages = ?, tests_visible = ?, updated_at = ? WHERE id = ?')
-      .run(p.title, p.description, p.difficulty, JSON.stringify(p.languages), p.testsVisible ? 1 : 0, now(), req.params.id);
+    const res = await db.run(
+      'UPDATE problems SET title = ?, description = ?, difficulty = ?, languages = ?, tests_visible = ?, updated_at = ? WHERE id = ?',
+      p.title, p.description, p.difficulty, JSON.stringify(p.languages), p.testsVisible ? 1 : 0, now(), req.params.id,
+    );
     if (res.changes === 0) return reply.code(404).send({ error: 'not found' });
-    return { problem: getProblem(db, req.params.id) };
+    return { problem: await getProblem(db, req.params.id) };
   });
 
   app.delete<{ Params: { id: string } }>('/api/problems/:id', { preHandler: requireRole('admin') }, async (req, reply) => {
-    const res = db.prepare('DELETE FROM problems WHERE id = ?').run(req.params.id);
+    const res = await db.run('DELETE FROM problems WHERE id = ?', req.params.id);
     if (res.changes === 0) return reply.code(404).send({ error: 'not found' });
     return { ok: true };
   });

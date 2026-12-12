@@ -30,8 +30,9 @@ interface Room {
 
 export interface RoomStore {
   /** Current code per language and whether the pad still accepts edits. */
-  load(padId: string): { codes: Record<string, string>; active: boolean } | undefined;
-  save(padId: string, codes: Record<string, string>): void;
+  load(padId: string): Promise<{ codes: Record<string, string>; active: boolean } | undefined>;
+  save(padId: string, codes: Record<string, string>): Promise<void>;
+  onError?(e: unknown): void;
 }
 
 const textName = (language: string) => `code:${language}`;
@@ -45,15 +46,26 @@ const MAX_DOC_CHARS = 200_000;
  */
 export class Hub {
   private rooms = new Map<string, Room>();
+  private loading = new Map<string, Promise<Room | undefined>>();
   private store: RoomStore;
   constructor(store: RoomStore) {
     this.store = store;
   }
 
-  private room(padId: string): Room | undefined {
+  private async room(padId: string): Promise<Room | undefined> {
     const existing = this.rooms.get(padId);
     if (existing) return existing;
-    const state = this.store.load(padId);
+    // Concurrent joins must share one document: reuse an in-flight load.
+    let pending = this.loading.get(padId);
+    if (!pending) {
+      pending = this.createRoom(padId).finally(() => this.loading.delete(padId));
+      this.loading.set(padId, pending);
+    }
+    return pending;
+  }
+
+  private async createRoom(padId: string): Promise<Room | undefined> {
+    const state = await this.store.load(padId);
     if (!state) return undefined;
     const doc = new Y.Doc();
     doc.transact(() => {
@@ -90,19 +102,26 @@ export class Hub {
 
   private scheduleSave(padId: string, room: Room) {
     if (room.saveTimer) return;
-    room.saveTimer = setTimeout(() => this.flush(padId), 400);
+    room.saveTimer = setTimeout(() => void this.saveRoom(padId, room), 400);
   }
 
-  flush(padId: string) {
+  async flush(padId: string): Promise<void> {
     const room = this.rooms.get(padId);
-    if (!room) return;
+    if (room) await this.saveRoom(padId, room);
+  }
+
+  private async saveRoom(padId: string, room: Room): Promise<void> {
     if (room.saveTimer) clearTimeout(room.saveTimer);
     room.saveTimer = undefined;
     const codes: Record<string, string> = {};
     for (const [name, type] of room.doc.share) {
       if (name.startsWith('code:') && type instanceof Y.Text) codes[name.slice(5)] = type.toString();
     }
-    this.store.save(padId, codes);
+    try {
+      await this.store.save(padId, codes);
+    } catch (e) {
+      this.store.onError?.(e);
+    }
   }
 
   /** Current text for a language if the pad is live in memory. */
@@ -125,8 +144,8 @@ export class Hub {
     if (room) room.readOnly = readOnly;
   }
 
-  join(padId: string, socket: WebSocket, role: Role, name: string): Client | undefined {
-    const room = this.room(padId);
+  async join(padId: string, socket: WebSocket, role: Role, name: string): Promise<Client | undefined> {
+    const room = await this.room(padId);
     if (!room) return undefined;
     const client: Client = { id: randomUUID(), role, name, socket, awarenessIds: new Set() };
     room.clients.add(client);
@@ -136,10 +155,11 @@ export class Hub {
       awarenessProtocol.removeAwarenessStates(room.awareness, [...client.awarenessIds], null);
       this.presence(padId);
       if (room.clients.size === 0) {
-        this.flush(padId);
-        room.awareness.destroy();
-        room.doc.destroy();
         this.rooms.delete(padId);
+        void this.saveRoom(padId, room).finally(() => {
+          room.awareness.destroy();
+          room.doc.destroy();
+        });
       }
     });
 

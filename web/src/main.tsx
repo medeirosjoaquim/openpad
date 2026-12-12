@@ -8,6 +8,7 @@ import { AdminPads } from './pages/AdminPads';
 import { AdminProblems } from './pages/AdminProblems';
 import { CandidatePad } from './pages/CandidatePad';
 import { Login } from './pages/Login';
+import { PadReview } from './pages/PadReview';
 import { ProblemEditor } from './pages/ProblemEditor';
 import { Users } from './pages/Users';
 import './styles.css';
@@ -24,6 +25,7 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/admin/pads/:id" element={<RequireStaff><AdminPad /></RequireStaff>} />
           <Route path="/admin" element={<RequireStaff><AdminLayout /></RequireStaff>}>
             <Route index element={<AdminPads />} />
+            <Route path="pads/:id/review" element={<PadReview />} />
             <Route path="problems" element={<AdminProblems />} />
             <Route path="problems/:id" element={<ProblemEditor />} />
             <Route path="users" element={<RequireStaff role="admin"><Users /></RequireStaff>} />

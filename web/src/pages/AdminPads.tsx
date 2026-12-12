@@ -57,7 +57,7 @@ export function AdminPads() {
       ) : (
         <table className="table">
           <thead>
-            <tr><th>Interview</th><th>Candidate</th><th>Problem</th><th>Language</th><th>Status</th><th>Created by</th><th>Created</th></tr>
+            <tr><th>Interview</th><th>Candidate</th><th>Problem</th><th>Language</th><th>Status</th><th>Created by</th><th>Created</th><th /></tr>
           </thead>
           <tbody>
             {pads.map((p) => (
@@ -69,6 +69,7 @@ export function AdminPads() {
                 <td><span className={`badge ${p.status}`}>{p.status}</span></td>
                 <td>{p.createdByName ?? <span className="muted">—</span>}</td>
                 <td className="muted">{new Date(p.createdAt).toLocaleString()}</td>
+                <td><Link to={`/admin/pads/${p.id}/review`}>Review</Link></td>
               </tr>
             ))}
           </tbody>

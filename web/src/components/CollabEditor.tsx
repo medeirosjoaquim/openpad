@@ -45,8 +45,14 @@ export function CollabEditor({ ytext, awareness, language, readOnly, onRun }: Pr
   useEffect(() => {
     const ed = editor.current!;
     const model = ed.getModel()!;
+    // y-monaco destroys the binding itself when the model is disposed (editor unmount); don't do it twice.
+    let disposed = false;
+    const sub = model.onWillDispose(() => (disposed = true));
     const binding = new MonacoBinding(ytext, model, new Set([ed]), awareness);
-    return () => binding.destroy();
+    return () => {
+      sub.dispose();
+      if (!disposed) binding.destroy();
+    };
   }, [ytext, awareness]);
 
   useEffect(() => {

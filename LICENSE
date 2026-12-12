@@ -1,0 +1,64 @@
+OpenPad Proprietary Source-Available License
+
+Copyright (c) 2026 Joaquim (https://github.com/medeirosjoaquim). All rights reserved.
+
+This software, including its source code, documentation, configuration, images and
+all other files in this repository (the "Software"), is the exclusive property of the
+copyright holder. The Software is made publicly visible for reference only. It is NOT
+open source.
+
+1. PERMITTED USE
+   You may view the Software's source code on the hosting platform where the copyright
+   holder publishes it, solely to read and evaluate it. To the extent the hosting
+   platform's terms of service require it, you may also use that platform's built-in
+   features (such as viewing and forking) within that platform. No other permission
+   is granted.
+
+2. RESTRICTIONS
+   Unless the copyright holder has given you prior written permission, you may not, in
+   whole or in part:
+   (a) use, install, execute, deploy or host the Software, including for internal,
+       evaluation, educational, commercial or non-commercial purposes, or offer it
+       as a service;
+   (b) copy, reproduce, download for redistribution, mirror or archive the Software,
+       except for the transient copies a web browser makes while viewing it;
+   (c) modify, adapt, translate, or create derivative works of the Software;
+   (d) distribute, publish, sublicense, sell, rent, lease, lend or otherwise transfer
+       the Software or any derivative work;
+   (e) use the Software, or any part of it, to train, fine-tune or evaluate machine
+       learning or artificial intelligence models, or include it in datasets;
+   (f) remove, alter or obscure any copyright, license or proprietary notice;
+   (g) use the name "OpenPad", the copyright holder's name or any associated marks
+       to endorse or promote any product or service.
+
+3. THIRD-PARTY COMPONENTS
+   Third-party software that the Software references or depends on (for example npm
+   packages, container base images, Firecracker and Linux kernel builds) is licensed
+   by its respective owners under its own terms. This License does not apply to those
+   components and grants no rights in them.
+
+4. CONTRIBUTIONS
+   If you submit an issue, suggestion, patch or other contribution, you grant the
+   copyright holder a perpetual, worldwide, irrevocable, royalty-free, transferable
+   license to use, modify and distribute it without restriction or obligation to you.
+   You confirm that you have the right to grant that license.
+
+5. TERMINATION
+   Any use of the Software that breaches this License terminates any permission you
+   may have had under it immediately and automatically. On termination you must stop
+   all use of the Software and destroy every copy in your possession or control.
+
+6. NO WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+   PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT.
+
+7. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL THE COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+   OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE SOFTWARE.
+
+8. PERMISSIONS
+   To request permission for any use not granted above, contact the copyright holder
+   through https://github.com/medeirosjoaquim. Permission is valid only if granted in
+   writing by the copyright holder.

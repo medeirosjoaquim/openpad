@@ -4,8 +4,8 @@ import { openDb } from './db.ts';
 import { HttpExecutor } from './executor.ts';
 import { seedSamples } from './seed.ts';
 
-const db = openDb(config.dataDir);
-if (config.seedSamples) seedSamples(db);
+const db = await openDb({ url: config.databaseUrl, dataDir: config.dataDir });
+if (config.seedSamples) await seedSamples(db);
 
 const app = await buildApp({ db, executor: new HttpExecutor() });
 if (config.admin.password && !config.admin.passwordHash) {
@@ -15,7 +15,7 @@ if (config.admin.password && !config.admin.passwordHash) {
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {
     await app.close();
-    db.close();
+    await db.close();
     process.exit(0);
   });
 }

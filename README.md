@@ -9,6 +9,13 @@ A self-hosted, CoderPad-style platform for live technical interviews.
 - **Candidate pad:** problem description, a Monaco editor, **Run** with a console for `console.log`/`print` output, and **Run tests** with per-test pass/fail results.
 - **Real-time collaboration:** any number of interviewers and the candidate can edit the same code at once. Edits are merged by a Yjs CRDT, and everyone sees each other's cursors with names. Runs and their output show for everyone, along with who started them. Interviewers can add or change tests during the interview, share private notes, switch language, and end the interview, which makes the pad read-only.
 - **Languages:** JavaScript (Node 24), TypeScript (Node type-stripping), Python 3.13, Java 25.
+- **Review afterwards:** every interview keeps:
+  - the candidate's start time, end time and time connected
+  - every run, with the exact code that ran, its console output, and each test's pass/fail and error
+  - who did what and when: joins and leaves, language switches, test changes, ending the interview
+  - code snapshots you can scrub through
+  - the final code and interviewer notes
+- **SQLite or PostgreSQL:** SQLite runs out of the box. Point `DATABASE_URL` at any Postgres (a container, Cloud SQL, RDS…) to use that instead.
 - **Code runs in Firecracker microVMs:** every run boots a fresh VM with its own kernel and no network device, then throws it away. A boot-run-shutdown cycle takes about 0.7 s. A hardened-container backend is available for hosts without KVM.
 
 ```
@@ -78,7 +85,7 @@ Notes:
 - **Performance:** Google notes CPU-bound work in nested VMs can be [10% or more slower](https://cloud.google.com/compute/docs/instances/nested-virtualization/overview). For interview-sized runs this is negligible. Use bare metal for heavy concurrency.
 - **Sizing:** each concurrent run needs about 350 MB of RAM (Java about 860 MB). An `n2-standard-4` (16 GB) comfortably handles the default `MAX_CONCURRENCY=4`.
 - **Exposure:** don't open port 8080 to the internet. Keep `OPENPAD_BIND=127.0.0.1` and put a Google Cloud HTTPS load balancer, or Caddy/nginx on the VM, in front. Set `PUBLIC_ORIGIN=https://…`, `COOKIE_SECURE=true` and `TRUST_PROXY`.
-- **Persistence:** the SQLite database lives in the `openpad-data` Docker volume on the VM's disk. Snapshot the disk or back up the volume.
+- **Persistence:** by default the SQLite database lives in the `openpad-data` Docker volume on the VM's disk; snapshot the disk or back up the volume. For managed backups and point-in-time recovery, use **Cloud SQL for PostgreSQL** by setting `DATABASE_URL` (see [Database](#database)).
 - If nested virtualization isn't available, use `docker-compose.docker-backend.yml`. It runs on any VM, but code shares the VM's kernel.
 
 > **TLS.** In production, put OpenPad behind a TLS-terminating reverse proxy (Caddy, nginx, Traefik, a cloud LB). Set `PUBLIC_ORIGIN=https://…`, `COOKIE_SECURE=true` and `TRUST_PROXY=true` (or the proxy's IP or a hop count). The proxy must forward WebSockets on `/api/ws`. For a quick local test over plain HTTP, use `PUBLIC_ORIGIN=http://localhost:8080` and `COOKIE_SECURE=false`.
@@ -90,7 +97,13 @@ Notes:
 2. **Interviews → New interview.** Pick a candidate name, a problem (or a blank pad), and a starting language. Copy the **candidate link** from the sidebar and send it to the candidate.
 3. Other interviewers open the same interview from their **Interviews** list. Everyone, candidate included, edits the same document live, with named cursors. Ctrl/⌘+Enter runs the code.
 4. In the interviewer view, the **Tests** tab lets you add or adjust tests for this interview only. "Save tests" applies them immediately, and the candidate's **Run tests** picks them up. Notes are shared among interviewers and never sent to the candidate.
-5. **End interview** freezes the pad for everyone. The code, run history (with who ran what), and notes stay available.
+5. **End interview** freezes the pad for everyone.
+6. **Review** (Interviews list, or the button in the pad sidebar) shows the full record of the interview:
+   - a summary: duration, time the candidate was connected, run counts, last and best test scores, languages used
+   - a timeline of every event, relative to the candidate's start
+   - run details: the exact code, console output, and each test's result and error
+   - code playback with a slider
+   - the final code and notes
 
 ### Permissions
 
@@ -103,6 +116,7 @@ Notes:
 | Edit code, run code and tests | ✅ | ✅ | ✅ (own interview, while active) |
 | Add tests to a live interview, notes, end or reopen | ✅ | ✅ | ❌ |
 | See hidden tests and notes | ✅ | ✅ | ❌ |
+| Review interviews (timeline, runs, playback) | ✅ | ✅ | ❌ |
 
 Infrastructure is configured only through env/secrets and Compose, never from the app: the executor backend, sandbox limits, and the bootstrap admin's credentials.
 
@@ -164,10 +178,39 @@ npm install
 ./scripts/build-runners.sh && ./scripts/build-microvm-assets.sh
 EXECUTOR_BACKEND=firecracker npm test -w executor   # 20 tests inside real microVMs
 npm test -w executor                                 # same suite against the container backend
-npm test -w server                                   # roles/permissions, auth, CSRF, candidate data exposure, 3-way Yjs co-editing
+npm test -w server                                   # roles/permissions, auth, CSRF, candidate data exposure, 3-way Yjs co-editing, review trail
+./scripts/test-postgres.sh                           # the same server suite against a throw-away PostgreSQL container
 ```
 
 The executor suite runs all four languages and tries to break out. It checks the uid, capabilities, and no_new_privs; network access; writes outside `/tmp` and exec from `/tmp`; setuid and `su`; visibility of the Docker socket and host processes; infinite loops; fork bombs; memory exhaustion; output floods; protocol forgery; and, for microVMs, that the guest kernel is not the host's.
+
+## Database
+
+Without configuration, OpenPad stores everything in a SQLite file in the `openpad-data` volume, which is fine for a single server. To use PostgreSQL, set a connection string:
+
+```env
+DATABASE_URL=postgres://openpad:PASSWORD@db-host:5432/openpad?sslmode=require
+```
+
+The schema is created and migrated automatically on startup. Migrations hold a Postgres advisory lock, so several starting instances don't race. All SQL is portable, so the same code runs on both databases, and CI runs the full server test suite against each.
+
+- **Postgres in a container:** `echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env`, then `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build`. The database is only reachable on the internal network.
+- **Google Cloud SQL:** create a PostgreSQL instance, a database, and a user. Then use either the private IP (`postgres://openpad:PASSWORD@10.x.x.x:5432/openpad?sslmode=require`) or the Cloud SQL Auth Proxy's unix socket (`postgres://openpad:PASSWORD@/openpad?host=/cloudsql/PROJECT:REGION:INSTANCE`).
+- URL-encode special characters in passwords, or use a hex password.
+- Pool size: `DATABASE_POOL_SIZE` (default 10).
+
+**What is stored for review:**
+
+| Table | Contents |
+|---|---|
+| `pads` | interview, candidate, problem snapshot, final code per language, notes, status, `created_at` / `started_at` (first candidate join) / `ended_at` |
+| `runs` | every execution: who (role + name), language, mode, **exact code**, full result (stdout, stderr, exit code, duration, status, each test's name/pass/error/duration), `passed` / `total` |
+| `pad_events` | timeline: created, joined/left (per connection), language switches, test edits (with the tests' content), runs, ended/reopened |
+| `code_snapshots` | the shared code over time, stored when it changes, at most every `SNAPSHOT_INTERVAL_MS` (10 s) per language, plus a final snapshot when the interview ends |
+
+The real-time collaboration hub keeps live documents in memory, so run one app instance (the database can still be managed or shared). Candidate data is personal data: decide on a retention period and delete old interviews (an admin action) accordingly.
+
+To run the server tests against Postgres locally, use `./scripts/test-postgres.sh`. It starts and removes a throwaway container.
 
 ## Configuration reference
 
@@ -176,6 +219,7 @@ See [`.env.example`](.env.example). Key variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `PUBLIC_ORIGIN` | request host | Base URL for candidate links and the allowed Origin |
+| `DATABASE_URL` | – (SQLite) | PostgreSQL connection string. Empty means SQLite in `DATA_DIR` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` | `admin` / – | Interviewer login (`npm run hash-password`) |
 | `AUTH_PROVIDERS` | `password` | Enabled login methods (`oidc` reserved for SSO) |
 | `SESSION_TTL_HOURS` | `12` | Admin session lifetime |
@@ -216,3 +260,7 @@ Other natural next steps:
 - Firecracker jailer integration and snapshot-restore for faster cold starts
 - a playback timeline of the candidate's edits (the Yjs history already records them)
 - more languages (add a runner image plus an entry in `executor/src/languages.ts`)
+
+## License
+
+Copyright (c) 2026 Joaquim. All rights reserved. This repository is **source-available, not open source**. You may view the code, but you may not use, run, copy, modify or distribute it without written permission. See [LICENSE](LICENSE).

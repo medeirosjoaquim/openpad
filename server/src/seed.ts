@@ -212,9 +212,9 @@ public class Main {
   },
 };
 
-export function seedSamples(db: DB) {
-  const row = db.prepare('SELECT COUNT(*) AS n FROM problems').get() as { n: number };
-  if (row.n > 0) return;
-  insertProblem(db, twoSum);
-  insertProblem(db, parens);
+export async function seedSamples(db: DB) {
+  const row = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM problems');
+  if (Number(row?.n ?? 0) > 0) return;
+  await insertProblem(db, twoSum);
+  await insertProblem(db, parens);
 }

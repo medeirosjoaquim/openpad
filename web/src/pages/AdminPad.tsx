@@ -125,6 +125,7 @@ function InterviewerWorkspace({ pad: initialPad, runs: initialRuns }: { pad: Pad
           )}
         </div>
         {pad.createdByName && <p className="muted small">Created by {pad.createdByName}</p>}
+        <Link className="btn small" to={`/admin/pads/${pad.id}/review`}>Review: timeline, runs &amp; playback</Link>
       </section>
       <section className="grow">
         <h3>Interviewer notes</h3>

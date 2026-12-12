@@ -21,8 +21,8 @@ const fakeExecutor: Executor = {
   },
 };
 
-const db = openMemoryDb();
-seedSamples(db);
+const db = await openMemoryDb();
+await seedSamples(db);
 const app = await buildApp({ db, executor: fakeExecutor, logger: false });
 const H = { 'x-openpad': '1' };
 let admin = '';
@@ -36,6 +36,7 @@ before(async () => {
 });
 after(async () => {
   await app.close();
+  await db.close();
 });
 
 async function login(username: string, password: string) {
@@ -205,6 +206,28 @@ describe('pads', () => {
     const view = (await app.inject({ url: `/api/c/${token}` })).json().pad;
     assert.doesNotMatch(view.code, /too late/);
     assert.match(view.code, /# bob/);
+  });
+
+  it('stores a full review trail', async () => {
+    const res = await req('GET', `/api/pads/${padId}/review`, bob);
+    assert.equal(res.statusCode, 200);
+    const r = res.json();
+    const types = r.events.map((e: { type: string }) => e.type);
+    for (const t of ['created', 'joined', 'left', 'tests_updated', 'run', 'ended']) assert.ok(types.includes(t), `missing event ${t}: ${types}`);
+    assert.ok(r.events.some((e: { type: string; actorRole: string }) => e.type === 'joined' && e.actorRole === 'candidate'));
+    assert.ok(r.summary.startedAt > 0, 'candidate start time recorded');
+    assert.ok(r.summary.durationMs >= 0);
+    assert.ok(r.summary.candidateConnectedMs > 0);
+    assert.equal(r.summary.lastTest.total, 1);
+    assert.equal(r.summary.lastTest.passed, 1);
+    const testRun = r.runs.find((x: { mode: string }) => x.mode === 'test');
+    assert.equal(testRun.actor, 'candidate');
+    assert.match(testRun.code, /def is_balanced/);
+    assert.equal(testRun.result.tests[0].name, 't1');
+    assert.ok(r.snapshots.length >= 1, 'code snapshots stored');
+    assert.match(r.snapshots.at(-1).code, /# bob/);
+    assert.match(r.summary.finalCode.python, /# candidate/);
+    assert.equal((await app.inject({ url: `/api/pads/${padId}/review` })).statusCode, 401);
   });
 
   it('only admins delete pads', async () => {
