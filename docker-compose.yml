@@ -1,0 +1,88 @@
+# OpenPad production-style deployment.
+#
+#   cp .env.example .env                     # fill in secrets (see README)
+#   docker compose --profile runners build   # builds the runner images
+#   ./scripts/build-microvm-assets.sh        # Firecracker + guest kernel + ext4 rootfs per runner
+#   docker compose up -d --build
+#
+# Topology
+#   internet -> app (:8080) -> executor (internal network only, /dev/kvm, no Docker socket)
+#   executor -> one throw-away Firecracker microVM per run (own kernel, no network device)
+#
+# Hosts without KVM: add -f docker-compose.docker-backend.yml to run code in hardened containers instead.
+
+name: openpad
+
+services:
+  app:
+    build: { context: ., dockerfile: Dockerfile }
+    image: openpad-app:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      EXECUTOR_URL: http://executor:7070
+      DATA_DIR: /data
+    ports:
+      - "${OPENPAD_BIND:-127.0.0.1}:${OPENPAD_PORT:-8080}:8080"
+    volumes:
+      - openpad-data:/data
+    networks: [public, internal]
+    depends_on:
+      executor: { condition: service_healthy }
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 256
+
+  executor:
+    build: { context: ., dockerfile: executor/Dockerfile }
+    image: openpad-executor:latest
+    restart: unless-stopped
+    environment:
+      EXECUTOR_TOKEN: ${EXECUTOR_TOKEN:?set EXECUTOR_TOKEN in .env}
+      EXECUTOR_BACKEND: ${EXECUTOR_BACKEND:-firecracker}
+      MICROVM_DIR: /opt/microvm
+      EXECUTOR_WORKDIR: /tmp
+      SANDBOX_CPUS: ${SANDBOX_CPUS:-1}
+      MAX_CONCURRENCY: ${MAX_CONCURRENCY:-4}
+      MAX_QUEUE: ${MAX_QUEUE:-32}
+    # Firecracker only needs KVM: no Docker socket, no privileges.
+    devices:
+      - /dev/kvm:/dev/kvm
+    group_add:
+      - "${KVM_GID:?set KVM_GID in .env (stat -c %g /dev/kvm)}"
+    volumes:
+      # firecracker, vmlinux, rootfs-*.ext4 built by scripts/build-microvm-assets.sh
+      - ./microvm:/opt/microvm:ro
+    # Internal-only network: not reachable from outside, no outbound internet.
+    networks: [internal]
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${EXECUTOR_MEM_LIMIT:-4g}
+    pids_limit: 512
+
+  # Build-only services for the runner images (docker compose --profile runners build).
+  runner-node:
+    profiles: [runners]
+    build: { context: ./runners, dockerfile: node/Dockerfile }
+    image: ${SANDBOX_IMAGE_PREFIX:-openpad-runner}-node:latest
+  runner-python:
+    profiles: [runners]
+    build: { context: ./runners, dockerfile: python/Dockerfile }
+    image: ${SANDBOX_IMAGE_PREFIX:-openpad-runner}-python:latest
+  runner-java:
+    profiles: [runners]
+    build: { context: ./runners, dockerfile: java/Dockerfile }
+    image: ${SANDBOX_IMAGE_PREFIX:-openpad-runner}-java:latest
+
+networks:
+  public: {}
+  internal:
+    internal: true
+
+volumes:
+  openpad-data: {}

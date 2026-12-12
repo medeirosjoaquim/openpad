@@ -1,0 +1,14 @@
+# Alternative for hosts without KVM: run each execution in a hardened, network-less container
+# instead of a Firecracker microVM. Gives the executor access to the Docker socket.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.docker-backend.yml up -d --build
+services:
+  executor:
+    environment:
+      EXECUTOR_BACKEND: docker
+      SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:-}
+    devices: !reset []
+    volumes: !override
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add: !override
+      - "${DOCKER_GID:-999}"

@@ -1,0 +1,116 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
+import { config } from '../config.ts';
+import { now, type DB } from '../db.ts';
+import { hashPassword, safeEqual, verifyPassword } from './password.ts';
+import {
+  createSession, destroySession, destroyUserSessions, SESSION_COOKIE, sessionUser, upsertUser, type StaffRole, type User,
+} from './sessions.ts';
+
+// A real scrypt hash of a random value, verified when the username is unknown so that
+// response timing does not reveal valid usernames.
+const DUMMY_HASH = 'scrypt:32768:8:1:AAAAAAAAAAAAAAAAAAAAAA==:' + Buffer.alloc(64).toString('base64');
+
+const LoginBody = z.object({ username: z.string().min(1).max(200), password: z.string().min(1).max(1000) });
+export const PasswordSchema = z.string().min(12, 'Password must be at least 12 characters').max(1000);
+
+/** Any signed-in staff member (admin or interviewer). */
+export function requireStaff(db: DB) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const user = sessionUser(db, req.cookies[SESSION_COOKIE]);
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    req.user = user;
+  };
+}
+
+/** Use after requireStaff: restricts a route to the given roles. */
+export function requireRole(...roles: StaffRole[]) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!req.user || !roles.includes(req.user.role)) return reply.code(403).send({ error: 'You do not have permission to do this.' });
+  };
+}
+
+export const publicUser = (u: User) => ({
+  id: u.id, username: u.username, displayName: u.display_name, role: u.role,
+  /** The infrastructure-provisioned admin's credentials live in env/secrets, not in the app. */
+  managedByInfra: u.provider === 'password',
+});
+
+interface LocalUserRow {
+  id: string;
+  password_hash: string | null;
+  disabled: number;
+}
+
+export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
+  app.get('/api/auth/providers', async () => ({
+    providers: config.authProviders.map((id) => ({ id, label: id === 'password' ? 'Username & password' : id.toUpperCase() })),
+  }));
+
+  app.post(
+    '/api/auth/login',
+    { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } },
+    async (req, reply) => {
+      if (!config.authProviders.includes('password')) return reply.code(404).send({ error: 'password login disabled' });
+      const parsed = LoginBody.safeParse(req.body);
+      if (!parsed.success) return reply.code(400).send({ error: 'invalid request' });
+      const { username, password } = parsed.data;
+
+      let user: User | undefined;
+      if (safeEqual(username, config.admin.username)) {
+        // Bootstrap admin: credentials provisioned by the infrastructure.
+        const ok = config.admin.passwordHash
+          ? await verifyPassword(password, config.admin.passwordHash)
+          : Boolean(config.admin.password) && safeEqual(password, config.admin.password!);
+        if (ok) {
+          user = upsertUser(db, { provider: 'password', subject: username, username, displayName: username, role: 'admin' });
+          db.prepare("UPDATE users SET role = 'admin', disabled = 0 WHERE id = ?").run(user.id);
+          user.role = 'admin';
+        }
+      } else {
+        // Accounts created by an admin in the app.
+        const row = db.prepare("SELECT id, password_hash, disabled FROM users WHERE provider = 'local' AND username = ?").get(username) as LocalUserRow | undefined;
+        const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
+        if (row && ok && !row.disabled) {
+          db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now(), row.id);
+          user = db.prepare('SELECT id, username, display_name, email, provider, role FROM users WHERE id = ?').get(row.id) as unknown as User;
+        }
+      }
+      if (!user) {
+        req.log.warn({ ip: req.ip }, 'failed login');
+        return reply.code(401).send({ error: 'Invalid username or password' });
+      }
+      createSession(db, user, req, reply);
+      req.log.info({ user: user.username, role: user.role, ip: req.ip }, 'login');
+      return { user: publicUser(user) };
+    },
+  );
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    destroySession(db, req.cookies[SESSION_COOKIE], reply);
+    return { ok: true };
+  });
+
+  app.get('/api/auth/me', async (req, reply) => {
+    const user = sessionUser(db, req.cookies[SESSION_COOKIE]);
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    return { user: publicUser(user) };
+  });
+
+  const ChangePassword = z.object({ currentPassword: z.string().min(1).max(1000), newPassword: PasswordSchema });
+  app.post('/api/auth/password', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    const user = sessionUser(db, token);
+    if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    if (user.provider !== 'local') return reply.code(400).send({ error: 'This account is managed by the infrastructure (ADMIN_PASSWORD_HASH).' });
+    const parsed = ChangePassword.safeParse(req.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'invalid request' });
+    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(user.id) as { password_hash: string | null };
+    if (!(await verifyPassword(parsed.data.currentPassword, row.password_hash ?? DUMMY_HASH))) {
+      return reply.code(400).send({ error: 'Current password is incorrect' });
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(parsed.data.newPassword), user.id);
+    destroyUserSessions(db, user.id, token);
+    return { ok: true };
+  });
+}

@@ -1,0 +1,16 @@
+{
+  "name": "openpad",
+  "private": true,
+  "type": "module",
+  "workspaces": ["executor", "server", "web"],
+  "scripts": {
+    "build": "npm run build -w web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "dev:executor": "npm run dev -w executor",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "hash-password": "node scripts/hash-password.mjs"
+  },
+  "engines": { "node": ">=24" }
+}
