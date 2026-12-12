@@ -154,7 +154,13 @@ describe('pads', () => {
     assert.equal(run.statusCode, 200);
     assert.match(calls[0]!.tests, /added live/);
     assert.match(calls[0]!.code, /def is_balanced/, 'code comes from the shared document, not the request');
-    assert.equal((await app.inject({ method: 'POST', url: `/api/c/${token}/run`, headers: H, payload: { mode: 'run', language: 'typescript' } })).statusCode, 400);
+    assert.equal((await app.inject({ method: 'POST', url: `/api/c/${token}/run`, headers: H, payload: { mode: 'run', language: 'cobol' } })).statusCode, 400);
+    // Languages are restricted to what the problem offers ("Add two numbers" is Python-only).
+    const pyOnly = (await req('GET', '/api/problems', alice)).json().problems.find((p: { title: string }) => p.title === 'Add two numbers');
+    const pyPad = (await req('POST', '/api/pads', alice, { candidateName: 'Py', problemId: pyOnly.id })).json().pad;
+    assert.deepEqual(pyPad.languages, ['python']);
+    const pyToken = pyPad.candidateUrl.split('/pad/')[1];
+    assert.equal((await app.inject({ method: 'POST', url: `/api/c/${pyToken}/run`, headers: H, payload: { mode: 'run', language: 'typescript' } })).statusCode, 400);
   });
 
   it('two interviewers and the candidate co-edit with Yjs; notes stay with staff', async () => {
@@ -234,6 +240,26 @@ describe('pads', () => {
     assert.equal((await req('DELETE', `/api/pads/${padId}`, alice)).statusCode, 403);
     assert.equal((await req('DELETE', `/api/pads/${padId}`, admin)).statusCode, 200);
     assert.equal((await app.inject({ url: `/api/c/${token}` })).statusCode, 404);
+  });
+});
+
+describe('sample exercises', () => {
+  it('ship in all four languages and missing languages are added on upgrade', async () => {
+    const problems = (await req('GET', '/api/problems', admin)).json().problems as { id: string; title: string; languages: string[] }[];
+    for (const title of ['Two Sum', 'Balanced Brackets']) {
+      const p = problems.find((x) => x.title === title)!;
+      assert.deepEqual([...p.languages].sort(), ['java', 'javascript', 'python', 'typescript']);
+    }
+    // Simulate an older install where Balanced Brackets had no TypeScript.
+    const bb = problems.find((x) => x.title === 'Balanced Brackets')!;
+    const full = (await req('GET', `/api/problems/${bb.id}`, admin)).json().problem;
+    delete full.languages.typescript;
+    full.languages.python.tests += '\n# interviewer edit\n';
+    await req('PUT', `/api/problems/${bb.id}`, admin, full);
+    await seedSamples(db);
+    const after = (await req('GET', `/api/problems/${bb.id}`, admin)).json().problem;
+    assert.ok(after.languages.typescript, 'typescript added back');
+    assert.match(after.languages.python.tests, /interviewer edit/, 'existing edits are kept');
   });
 });
 

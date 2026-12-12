@@ -14,9 +14,11 @@ interface Props {
   run: Run | null;
   running: { mode: 'run' | 'test'; actor: string } | null;
   error: string | null;
+  /** Set when there are no tests to run; shown in the Tests tab instead of the "press Run tests" hint. */
+  noTestsHint?: string;
 }
 
-export function OutputPanel({ run, running, error }: Props) {
+export function OutputPanel({ run, running, error, noTestsHint }: Props) {
   const [tab, setTab] = useState<'console' | 'tests'>('console');
 
   useEffect(() => {
@@ -49,7 +51,7 @@ export function OutputPanel({ run, running, error }: Props) {
       <div className="output-body">
         {error && <div className="console-line err">{error}</div>}
         {tab === 'console' && <Console run={run} />}
-        {tab === 'tests' && <Tests run={run} />}
+        {tab === 'tests' && <Tests run={run} noTestsHint={noTestsHint} />}
       </div>
     </div>
   );
@@ -69,8 +71,11 @@ function Console({ run }: { run: Run | null }) {
   );
 }
 
-function Tests({ run }: { run: Run | null }) {
-  if (!run || run.mode !== 'test') return <div className="muted empty">Press <kbd>Run tests</kbd> to check your solution against the test suite.</div>;
+function Tests({ run, noTestsHint }: { run: Run | null; noTestsHint?: string }) {
+  if (!run || run.mode !== 'test') {
+    if (noTestsHint) return <div className="muted empty">{noTestsHint}</div>;
+    return <div className="muted empty">Press <kbd>Run tests</kbd> to check your solution against the test suite.</div>;
+  }
   const tests = run.result.tests ?? [];
   if (!tests.length) {
     return (

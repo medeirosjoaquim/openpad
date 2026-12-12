@@ -10,13 +10,15 @@ interface Props {
   session: Session;
   languages: Language[];
   hasTests: boolean;
+  /** Explanation shown when there are no tests for the current language. */
+  noTestsHint?: string;
   left?: ReactNode;
   right?: ReactNode;
   headerLeft: ReactNode;
   headerRight?: ReactNode;
 }
 
-export function Workspace({ session, languages, hasTests, left, right, headerLeft, headerRight }: Props) {
+export function Workspace({ session, languages, hasTests, noTestsHint = 'There are no tests for this language yet.', left, right, headerLeft, headerRight }: Props) {
   const ended = session.status !== 'active';
   const busy = Boolean(session.running);
   return (
@@ -32,11 +34,14 @@ export function Workspace({ session, languages, hasTests, left, right, headerLef
           <button className="btn" disabled={ended || busy} onClick={() => session.run('run')} title="Ctrl/⌘ + Enter">
             ▶ Run
           </button>
-          {hasTests && (
-            <button className="btn primary" disabled={ended || busy} onClick={() => session.run('test')}>
-              ✓ Run tests
-            </button>
-          )}
+          <button
+            className="btn primary"
+            disabled={ended || busy || !hasTests}
+            onClick={() => session.run('test')}
+            title={hasTests ? 'Run the test suite' : noTestsHint}
+          >
+            ✓ Run tests
+          </button>
         </div>
         <div className="ws-header-right">
           <Presence session={session} />
@@ -56,7 +61,7 @@ export function Workspace({ session, languages, hasTests, left, right, headerLef
               onRun={() => !ended && !busy && session.run('run')}
             />
           </div>
-          <OutputPanel run={session.lastRun} running={session.running} error={session.error} />
+          <OutputPanel run={session.lastRun} running={session.running} error={session.error} noTestsHint={hasTests ? undefined : noTestsHint} />
         </main>
         {right && <aside className="ws-right">{right}</aside>}
       </div>

@@ -8,10 +8,10 @@ import { Workspace } from '../components/Workspace';
 import { usePadSession } from '../usePadSession';
 
 const TEST_TEMPLATES: Record<Language, string> = {
-  javascript: 'test("example", () => {\n  assert.equal(solve(1), 1);\n});\n',
-  typescript: 'test("example", () => {\n  expect(solve(1)).toEqual(1);\n});\n',
-  python: '@test("example")\ndef _():\n    assert_equal(solve(1), 1)\n',
-  java: 'public class Tests extends TestSuite {\n    public void run() {\n        test("example", () -> assertEquals(1, Solution.solve(1)));\n    }\n}\n',
+  javascript: '// Call the candidate\'s functions here, e.g. assert.equal(add(1, 2), 3)\ntest("example", () => {\n  assert.equal(1 + 1, 2);\n});\n',
+  typescript: '// Call the candidate\'s functions here, e.g. expect(add(1, 2)).toEqual(3)\ntest("example", () => {\n  expect(1 + 1).toEqual(2);\n});\n',
+  python: '# Call the candidate\'s functions here, e.g. assert_equal(add(1, 2), 3)\n@test("example")\ndef _():\n    assert_equal(1 + 1, 2)\n',
+  java: '// Call the candidate\'s classes here, e.g. assertEquals(3, Solution.add(1, 2))\npublic class Tests extends TestSuite {\n    public void run() {\n        test("example", () -> assertEquals(2, 1 + 1));\n    }\n}\n',
 };
 
 export function AdminPad() {
@@ -161,6 +161,7 @@ function InterviewerWorkspace({ pad: initialPad, runs: initialRuns }: { pad: Pad
       session={session}
       languages={pad.languages}
       hasTests={Boolean(hasTests[session.language])}
+      noTestsHint={`No ${LANGUAGE_LABELS[session.language]} tests yet. Add them in the Tests tab on the left, then Save tests.`}
       left={left}
       right={right}
       headerLeft={

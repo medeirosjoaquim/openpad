@@ -74,6 +74,7 @@ function CandidateWorkspace({ pad, token }: { pad: Pad; token: string }) {
       session={session}
       languages={pad.languages}
       hasTests={Boolean(hasTests[session.language])}
+      noTestsHint="This interview has no tests for this language yet. Your interviewer may add some."
       left={left}
       headerLeft={
         <>

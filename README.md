@@ -181,6 +181,7 @@ npm install
 ./scripts/build-runners.sh && ./scripts/build-microvm-assets.sh
 EXECUTOR_BACKEND=firecracker npm test -w executor   # 20 tests inside real microVMs
 npm test -w executor                                 # same suite against the container backend
+# (the executor suite also proves every sample exercise: reference solution passes all tests, starter compiles, in all 4 languages)
 npm test -w server                                   # roles/permissions, auth, CSRF, candidate data exposure, 3-way Yjs co-editing, review trail
 ./scripts/test-postgres.sh                           # the same server suite against a throw-away PostgreSQL container
 ```
