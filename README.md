@@ -3,8 +3,8 @@
 A self-hosted, CoderPad-style platform for live technical interviews.
 
 - **Roles:**
-  - **Admin:** the bootstrap admin is provisioned by the infrastructure through env/secrets, and more admins can be added in the app. Admins manage interviewer accounts and are the only ones who can delete interviews or problems.
-  - **Interviewer:** an account an admin creates in the app. Interviewers write problems and tests, create interviews and candidate links, and join any interview.
+  - **Admin:** the bootstrap admin is provisioned by the infrastructure through env/secrets (and optionally `OIDC_ADMIN_EMAILS` for SSO), and more admins can be added in the app. Admins manage interviewer accounts and are the only ones who can delete interviews or problems.
+  - **Interviewer:** an account an admin creates in the app, either with a password or as a single sign-on invite by email. Interviewers write problems and tests, create interviews and candidate links, and join any interview.
   - **Candidate:** has no account and joins through a secret link.
 - **Candidate pad:** problem description, a Monaco editor, **Run** with a console for `console.log`/`print` output, and **Run tests** with per-test pass/fail results.
 - **Real-time collaboration:** any number of interviewers and the candidate can edit the same code at once. Edits are merged by a Yjs CRDT, and everyone sees each other's cursors with names. Runs and their output show for everyone, along with who started them. Interviewers can add or change tests during the interview, share private notes, switch language, and end the interview, which makes the pad read-only.
@@ -15,6 +15,7 @@ A self-hosted, CoderPad-style platform for live technical interviews.
   - who did what and when: joins and leaves, language switches, test changes, ending the interview
   - code snapshots you can scrub through
   - the final code and interviewer notes
+- **Single sign-on:** Google Workspace (or any OpenID Connect provider) next to the password login. The infra admin's password always keeps working. See [Single sign-on](#single-sign-on-google-workspace).
 - **SQLite or PostgreSQL:** SQLite runs out of the box. Point `DATABASE_URL` at any Postgres (a container, Cloud SQL, RDS…) to use that instead.
 - **Code runs in Firecracker microVMs:** every run boots a fresh VM with its own kernel and no network device, then throws it away. A boot-run-shutdown cycle takes about 0.7 s. A hardened-container backend is available for hosts without KVM.
 
@@ -95,7 +96,7 @@ Notes:
 
 ## Using it
 
-0. **Users → Add interviewer** (admin only). Share the generated credentials with the interviewer, who can change the password after signing in.
+0. **Users → Add user** (admin only). With [single sign-on](#single-sign-on-google-workspace) enabled, enter their work email and they sign in with Google. Otherwise share the generated credentials, which they can change after signing in.
 1. **Problems → New problem.** Write a Markdown description, pick difficulty, and enable languages. For each language, set starter code and tests. Use "Run tests on starter" to check the tests against a reference solution before saving. "Tests visible to candidate" controls whether candidates can read the test code. Candidates can always run the tests.
 2. **Interviews → New interview.** Pick a candidate name, a problem (or a blank pad), and a starting language. Copy the **candidate link** from the sidebar and send it to the candidate.
 3. Other interviewers open the same interview from their **Interviews** list. Everyone, candidate included, edits the same document live, with named cursors. Ctrl/⌘+Enter runs the code.
@@ -183,6 +184,7 @@ Code goes in via stdin, with no bind mounts. Optionally set `SANDBOX_RUNTIME=run
 - The bootstrap admin's credentials come from the infrastructure (env/secrets) as an scrypt hash. Plain-text `ADMIN_PASSWORD` is refused when `NODE_ENV=production`. In-app accounts store scrypt hashes and need passwords of at least 12 characters. Disabling a user, resetting a password, or changing a role signs out all of that user's sessions.
 - Roles are enforced on the server for every route and WebSocket. The UI only hides what the server would refuse anyway.
 - Collaboration uses the server as the authority. Starter code is seeded only by the server, edits are rejected once an interview ends, document size is capped, and a flooding connection is cut off. Notes and hidden tests are sent only to staff connections.
+- Single sign-on uses OIDC with PKCE, single-use browser-bound `state`, a `nonce`, and JWKS-verified ID tokens. Sign-in is restricted to allowed domains (and the Workspace `hd` claim for Google). It is invite-only by default. See [Single sign-on](#single-sign-on-google-workspace).
 - Login has a rate limit (10 per 15 min per IP). It does a constant-time comparison and runs a dummy hash for unknown usernames so timing doesn't reveal them.
 - Sessions are 256-bit random tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` in production. Logout invalidates the session server-side.
 - CSRF protection: every mutating API call must send `X-OpenPad: 1` (cross-site forms can't set it, and cross-origin `fetch` would need CORS, which isn't enabled). It must also come from an allowed `Origin`. WebSocket upgrades are Origin-checked too.
@@ -198,7 +200,7 @@ npm install
 EXECUTOR_BACKEND=firecracker npm test -w executor   # 20 tests inside real microVMs
 npm test -w executor                                 # same suite against the container backend
 # (the executor suite also proves every sample exercise: reference solution passes all tests, starter compiles, in all 4 languages)
-npm test -w server                                   # roles/permissions, auth, CSRF, candidate data exposure, 3-way Yjs co-editing, review trail
+npm test -w server                                   # roles/permissions, auth, SSO (mock IdP), CSRF, candidate data exposure, 3-way Yjs co-editing, review trail
 ./scripts/test-postgres.sh                           # the same server suite against a throw-away PostgreSQL container
 ```
 
@@ -241,7 +243,12 @@ See [`.env.example`](.env.example). Key variables:
 | `PUBLIC_ORIGIN` | request host | Base URL for candidate links and the allowed Origin |
 | `DATABASE_URL` | – (SQLite) | PostgreSQL connection string. Empty means SQLite in `DATA_DIR` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` | `admin` / – | Interviewer login (`npm run hash-password`) |
-| `AUTH_PROVIDERS` | `password` | Enabled login methods (`oidc` reserved for SSO) |
+| `AUTH_PROVIDERS` | `password` | Enabled login methods: `password`, `oidc`, or `password,oidc` |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OAuth client for single sign-on ([setup](#single-sign-on-google-workspace)) |
+| `OIDC_ALLOWED_DOMAINS` | – | Required with SSO: email domains allowed to sign in (Google: Workspace `hd`) |
+| `OIDC_ADMIN_EMAILS` | – | SSO users who are always admins |
+| `OIDC_AUTO_PROVISION_ROLE` | – (invite only) | `interviewer` to create accounts for anyone in the allowed domains |
+| `OIDC_ISSUER` / `OIDC_LABEL` | Google / `Google` | Another OIDC provider and its button text |
 | `SESSION_TTL_HOURS` | `12` | Admin session lifetime |
 | `COOKIE_SECURE`, `TRUST_PROXY` | prod: `true` / `false` | Settings for running behind a TLS proxy |
 | `EXECUTOR_TOKEN` | – | Shared secret between app and executor (≥ 24 chars) |
@@ -272,14 +279,54 @@ Layout:
 - `runners/`: runner images, the `run.sh` protocol, and the microVM `init.sh`
 - `web/`: React + Vite + Monaco + y-monaco
 
-## Roadmap: SSO
+## Single sign-on (Google Workspace)
 
-The auth layer is already shaped for it. Users are stored per `(provider, subject)`, sessions are provider-agnostic, `AUTH_PROVIDERS` lists the enabled methods, and `/api/auth/providers` tells the login page what to render. Adding OIDC (Google Workspace, Okta, Entra ID, Keycloak…) means adding `/api/auth/oidc/start` and `/callback` routes: authorization-code flow with PKCE plus state/nonce, then an allow-list on email domain or group claim, then `upsertUser({ provider: 'oidc', subject: sub, … })` and `createSession`. No schema changes are needed.
+Interviewers and admins can sign in with Google Workspace (or any OpenID Connect provider) next to the password login. The infrastructure-provisioned admin keeps working with its password, so you always have a way in if the identity provider is misconfigured or down.
 
-Other natural next steps:
+**1. Create the OAuth client** (Google Cloud console, in a project owned by your Workspace organization):
+1. **Google Auth Platform → Branding/Audience**: set the user type to **Internal**. Then only accounts in your Workspace organization can even reach the consent screen.
+2. **Clients → Create client → Web application**:
+   - Authorized redirect URI: `https://<your domain>/api/auth/oidc/callback`, exactly `PUBLIC_ORIGIN` + `/api/auth/oidc/callback`.
+   - Authorized JavaScript origins: not needed.
+3. Copy the client ID and secret.
+
+**2. Configure OpenPad** (`.env`, or the Terraform `oidc_*` variables, see [deploy/gcp](deploy/gcp/README.md#single-sign-on)):
+
+```bash
+AUTH_PROVIDERS=password,oidc
+OIDC_CLIENT_ID=1234567890-abc.apps.googleusercontent.com
+OIDC_CLIENT_SECRET=GOCSPX-...
+OIDC_ALLOWED_DOMAINS=example.com          # required
+OIDC_ADMIN_EMAILS=cto@example.com         # optional: always admin
+# OIDC_AUTO_PROVISION_ROLE=interviewer    # optional, see below
+```
+
+Restart the app. The login page shows **Sign in with Google** above the password form.
+
+**Who can sign in.** Nobody gets in just by being in your domain unless you choose that:
+- **Invite (default):** an admin goes to **Users → Add user → Single sign-on** and enters the person's work email and role. On first sign-in the account is linked to their Google identity (the stable `sub` claim). After that, renaming their email doesn't break it, and a different identity that later claims the same email is refused.
+- **`OIDC_ADMIN_EMAILS`:** these people always sign in as admins. Like the bootstrap admin, their role can't be changed in the app.
+- **`OIDC_AUTO_PROVISION_ROLE=interviewer`:** anyone in `OIDC_ALLOWED_DOMAINS` gets an interviewer account on first sign-in.
+
+Disabling or deleting an SSO user in **Users** signs them out everywhere and blocks them, just like password users. Accounts can be mixed: some people on SSO, some with app passwords, plus the infra admin.
+
+**How it's secured** (`server/src/auth/oidc.ts`):
+- Authorization-code flow with **PKCE (S256)**, done server-side with the client secret.
+- A single-use `state`, kept in the database with a 10-minute expiry and bound to the browser by an httpOnly cookie. This stops login CSRF and replays.
+- A `nonce` that is checked inside the ID token.
+- The ID token **signature is verified** against the provider's JWKS (discovered from the issuer), along with issuer, audience/`azp`, expiry, `email_verified`, and the email domain.
+- Google only: the Workspace **`hd` claim** must be in `OIDC_ALLOWED_DOMAINS`. A personal Gmail account can't pass this, even one whose address uses your domain.
+- After login, the redirect only goes to `/admin…` paths, so it can't be used as an open redirect. The session is the same SameSite=Strict cookie that password logins use.
+- `npm test -w server` runs the whole flow against a mock identity provider that signs real RS256 tokens. It covers tampered nonce, signature, audience, issuer and expiry, a replayed or browser-less state, a foreign domain, unverified email, uninvited, disabled and conflicting accounts, and off-site `returnTo` values.
+
+**Other providers** (Okta, Microsoft Entra ID, Keycloak, JumpCloud…): set `OIDC_ISSUER` to the issuer URL (it must serve `/.well-known/openid-configuration`) and `OIDC_LABEL` for the button text. The domain allow-list then applies to the verified `email` claim.
+
+## Roadmap
+
 - Firecracker jailer integration and snapshot-restore for faster cold starts
 - a playback timeline of the candidate's edits (the Yjs history already records them)
 - more languages (add a runner image plus an entry in `executor/src/languages.ts`)
+- SCIM provisioning and group-based roles for SSO
 
 ## License
 

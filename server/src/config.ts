@@ -8,6 +8,9 @@ function required(name: string): string {
 
 const production = env.NODE_ENV === 'production';
 
+const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+export const isGoogle = (issuer: string) => /^https:\/\/accounts\.google\.com\/?$/.test(issuer);
+
 function parseTrustProxy(v: string | undefined): boolean | number | string {
   if (!v || v === 'false') return false;
   if (v === 'true') return true;
@@ -40,8 +43,28 @@ export const config = {
     /** Plain-text password: only allowed outside production, for local development. */
     password: env.ADMIN_PASSWORD || undefined,
   },
-  /** Comma-separated list of enabled login providers. "password" today; "oidc" reserved for SSO. */
+  /** Comma-separated list of enabled login methods: "password" and/or "oidc" (single sign-on). */
   authProviders: (env.AUTH_PROVIDERS ?? 'password').split(',').map((s) => s.trim()).filter(Boolean),
+  /**
+   * Single sign-on via OpenID Connect. Defaults to Google Workspace; any OIDC provider works
+   * (Okta, Entra ID, Keycloak...) by changing OIDC_ISSUER.
+   */
+  oidc: {
+    issuer: (env.OIDC_ISSUER ?? 'https://accounts.google.com').replace(/\/$/, ''),
+    clientId: env.OIDC_CLIENT_ID ?? '',
+    clientSecret: env.OIDC_CLIENT_SECRET ?? '',
+    /** Button label on the login page. */
+    label: env.OIDC_LABEL || (env.OIDC_ISSUER && !isGoogle(env.OIDC_ISSUER) ? 'SSO' : 'Google'),
+    /** Only identities in these email domains (Google: Workspace "hd" claim) may sign in. Required. */
+    allowedDomains: list(env.OIDC_ALLOWED_DOMAINS),
+    /** These people always get the admin role (managed here, like ADMIN_USERNAME). */
+    adminEmails: list(env.OIDC_ADMIN_EMAILS),
+    /**
+     * Role given to people from an allowed domain on their first sign-in. Empty (default): nobody is
+     * created automatically; an admin adds them under Users first ("invite by email").
+     */
+    autoProvisionRole: (env.OIDC_AUTO_PROVISION_ROLE || undefined) as 'interviewer' | 'admin' | undefined,
+  },
   seedSamples: env.SEED_SAMPLE_PROBLEMS !== 'false',
 };
 
@@ -50,4 +73,18 @@ if (config.admin.password && !config.admin.passwordHash && production) {
 }
 if (config.authProviders.includes('password') && !config.admin.password && !config.admin.passwordHash) {
   throw new Error('Password login enabled but neither ADMIN_PASSWORD_HASH nor ADMIN_PASSWORD is set.');
+}
+if (config.authProviders.includes('oidc')) {
+  const o = config.oidc;
+  const missing = [['OIDC_CLIENT_ID', o.clientId], ['OIDC_CLIENT_SECRET', o.clientSecret], ['PUBLIC_ORIGIN', config.publicOrigin]]
+    .filter(([, v]) => !v).map(([k]) => k);
+  if (missing.length) throw new Error(`AUTH_PROVIDERS includes oidc but ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not set.`);
+  if (!o.allowedDomains.length) throw new Error('AUTH_PROVIDERS includes oidc: set OIDC_ALLOWED_DOMAINS (e.g. example.com) so only your organisation can sign in.');
+  if (o.autoProvisionRole && !['interviewer', 'admin'].includes(o.autoProvisionRole)) {
+    throw new Error('OIDC_AUTO_PROVISION_ROLE must be empty, "interviewer" or "admin".');
+  }
+  const u = new URL(o.issuer);
+  if (u.protocol !== 'https:' && !(production === false && ['localhost', '127.0.0.1'].includes(u.hostname))) {
+    throw new Error('OIDC_ISSUER must use https.');
+  }
 }

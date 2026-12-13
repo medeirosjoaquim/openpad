@@ -10,10 +10,21 @@ resource "random_password" "db" {
 }
 
 locals {
-  secrets = {
-    "executor-token"      = random_password.executor_token.result
-    "db-password"         = random_password.db.result
-    "admin-password-hash" = var.admin_password_hash
+  sso_enabled = var.oidc_client_id != ""
+  secrets = merge(
+    {
+      "executor-token"      = random_password.executor_token.result
+      "db-password"         = random_password.db.result
+      "admin-password-hash" = var.admin_password_hash
+    },
+    local.sso_enabled ? { "oidc-client-secret" = var.oidc_client_secret } : {},
+  )
+}
+
+check "sso_config" {
+  assert {
+    condition     = !local.sso_enabled || (var.oidc_client_secret != "" && length(var.oidc_allowed_domains) > 0)
+    error_message = "With oidc_client_id set, also set oidc_client_secret and oidc_allowed_domains."
   }
 }
 

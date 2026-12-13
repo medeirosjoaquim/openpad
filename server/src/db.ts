@@ -187,6 +187,18 @@ const MIGRATIONS: string[] = [
     seeded_at BIGINT NOT NULL
   );
   `,
+  `
+  -- Single sign-on: in-flight OIDC logins (state -> PKCE verifier + nonce), kept for 10 minutes.
+  CREATE TABLE oidc_logins (
+    state_hash TEXT PRIMARY KEY,
+    code_verifier TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    return_to TEXT NOT NULL,
+    expires_at BIGINT NOT NULL
+  );
+  -- One SSO account per email (emails are stored lower-case).
+  CREATE UNIQUE INDEX users_oidc_email ON users(email) WHERE provider = 'oidc';
+  `,
 ];
 
 async function migrate(db: DB) {
@@ -245,12 +257,15 @@ export async function openDb(opts: { url?: string; dataDir: string }): Promise<D
 export async function openMemoryDb(): Promise<DB> {
   const url = process.env.TEST_DATABASE_URL;
   if (url) {
-    // Fresh schema per test run on a throw-away Postgres.
+    // Fresh schema per test process (test files run in parallel) on a throw-away Postgres.
+    const schema = `test_${process.pid}`;
     const admin = new pg.Client({ connectionString: url });
     await admin.connect();
-    await admin.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE; CREATE SCHEMA ${schema};`);
     await admin.end();
-    return openDb({ url, dataDir: '' });
+    const scoped = new URL(url);
+    scoped.searchParams.set('options', `-c search_path=${schema}`);
+    return openDb({ url: scoped.toString(), dataDir: '' });
   }
   const db = new SqliteDB(':memory:');
   await migrate(db);

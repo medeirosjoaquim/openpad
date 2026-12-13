@@ -68,6 +68,52 @@ variable "admin_password_hash" {
   }
 }
 
+# ---------------------------------------------------------------- single sign-on (optional)
+# Google Workspace SSO. The infra password login above keeps working (break-glass admin).
+# Create the OAuth client by hand (Terraform can't): see deploy/gcp/README.md "Single sign-on".
+
+variable "oidc_client_id" {
+  description = "OAuth 2.0 Web client ID. Empty = SSO disabled."
+  type        = string
+  default     = ""
+}
+
+variable "oidc_client_secret" {
+  description = "OAuth 2.0 Web client secret (stored in Secret Manager)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "oidc_issuer" {
+  description = "OIDC issuer. Google Workspace by default; any OIDC provider works (Okta, Entra ID, ...)."
+  type        = string
+  default     = "https://accounts.google.com"
+}
+
+variable "oidc_allowed_domains" {
+  description = "Email domains allowed to sign in, e.g. [\"example.com\"]. For Google this is checked against the Workspace hd claim."
+  type        = list(string)
+  default     = []
+}
+
+variable "oidc_admin_emails" {
+  description = "People who always sign in as admin."
+  type        = list(string)
+  default     = []
+}
+
+variable "oidc_auto_provision_role" {
+  description = "\"\" = only people an admin added under Users can sign in; \"interviewer\" = anyone in oidc_allowed_domains gets an interviewer account on first sign-in."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = contains(["", "interviewer"], var.oidc_auto_provision_role)
+    error_message = "Use \"\" or \"interviewer\"."
+  }
+}
+
 # ---------------------------------------------------------------- compute
 
 variable "machine_type" {

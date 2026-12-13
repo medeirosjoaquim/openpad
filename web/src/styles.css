@@ -58,6 +58,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .badge { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 2px 8px; border-radius: 99px; font-weight: 600; }
 .badge.active { background: rgba(62, 207, 142, .14); color: var(--green); }
 .badge.ended { background: rgba(138, 142, 163, .15); color: var(--muted); }
+.badge.waiting { background: rgba(240, 180, 70, .14); color: #f0b446; }
 .diff { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; font-weight: 600; vertical-align: middle; }
 .diff.easy { color: var(--green); }
 .diff.medium { color: var(--yellow); }
@@ -223,3 +224,7 @@ label input, label select { color: var(--text); }
 .pad-text { padding: 14px; }
 .notes-card { margin-top: 16px; }
 .notes-card pre { margin: 0; padding: 14px; white-space: pre-wrap; font-family: inherit; }
+.or-divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.or-divider::before, .or-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+.segmented { display: flex; gap: 4px; }
+.segmented .btn { flex: 1; justify-content: center; }

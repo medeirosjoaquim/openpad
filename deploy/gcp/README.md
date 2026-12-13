@@ -24,7 +24,7 @@ What gets created:
 | Firewall | Port 8080 only from Google's load-balancer and health-check ranges. Port 22 only from IAP. |
 | Compute Engine VM | `n2-standard-4`, Ubuntu 24.04, **nested virtualization** (needed for Firecracker), Shielded VM, OS Login, a minimal service account. |
 | Cloud SQL PostgreSQL 16 | Private IP only, encrypted connections only, daily backups (14 kept), 7-day point-in-time recovery, deletion protection. |
-| Secret Manager | Executor token and DB password (both generated), plus your admin password hash. Only the VM's service account can read them. |
+| Secret Manager | Executor token and DB password (both generated), your admin password hash, and the SSO client secret if set. Only the VM's service account can read them. |
 | External Application Load Balancer | Global IP, Google-managed certificate, TLS 1.2+ (`MODERN` policy), HTTP→HTTPS redirect, 1 h timeout for WebSockets, request logging. |
 | Cloud Armor (optional, default on) | Per-IP rate limit (1200 requests/min by default). |
 | Cloud DNS record (optional) | Created automatically if you set `dns_managed_zone`. |
@@ -60,12 +60,31 @@ Then:
 3. **First boot:** builds everything, in about 5–10 minutes. Follow it with the `deploy_logs` output command.
 4. Open `https://your-domain`, sign in as `admin`, and add interviewers under **Users**.
 
+## Single sign-on
+
+Optional: lets interviewers sign in with Google Workspace. The `admin` password login keeps working as a break-glass account.
+
+1. In the Google Cloud console, open **Google Auth Platform**. Set the audience to **Internal**, so only your Workspace organization can use it.
+2. Under **Clients**, create a **Web application** client with this authorized redirect URI: `https://<domain>/api/auth/oidc/callback`. Terraform can't create this client for you.
+3. Add to `terraform.tfvars`:
+   ```hcl
+   oidc_client_id       = "1234567890-abc.apps.googleusercontent.com"
+   oidc_client_secret   = "GOCSPX-..."          # goes to Secret Manager
+   oidc_allowed_domains = ["example.com"]
+   oidc_admin_emails    = ["cto@example.com"]   # optional: always admin
+   # oidc_auto_provision_role = "interviewer"   # optional: anyone in the domain gets an interviewer account
+   ```
+4. Run `terraform apply`, then the `redeploy` output command.
+
+By default only people an admin adds under **Users → Add user → Single sign-on** (by work email) can sign in. Details are in the main [README](../../README.md#single-sign-on-google-workspace).
+
 ## Operate
 
 | Task | How |
 |---|---|
 | Deploy a new version | Set `git_ref` (preferably a tag or commit) and `terraform apply`, then run the `redeploy` output command. Startup also re-runs on every reboot. |
 | Logs | SSH with the `ssh` output, then `cd /opt/openpad && sudo docker compose -f docker-compose.yml -f docker-compose.gcp.yml logs -f`. Load balancer logs are in Cloud Logging. |
+| Turn SSO on/off or change who is admin | Edit the `oidc_*` variables, `terraform apply`, redeploy. Unsetting `oidc_client_id` turns SSO off. |
 | Change admin password | `npm run hash-password`, update `admin_password_hash`, `terraform apply`, redeploy. |
 | Rotate executor token / DB password | `terraform apply -replace=random_password.executor_token` (or `random_password.db`), then redeploy. |
 | Database backups | Automatic. Restore or clone from the Cloud SQL console, or to any point in the last 7 days. |

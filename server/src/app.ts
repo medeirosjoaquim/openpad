@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
+import { oidcRoutes } from './auth/oidc.ts';
 import { authRoutes } from './auth/routes.ts';
 import { config } from './config.ts';
 import type { DB } from './db.ts';
@@ -73,6 +74,7 @@ export async function buildApp({ db, executor, logger = true }: { db: DB; execut
   });
 
   await app.register(authRoutes, { db });
+  await app.register(oidcRoutes, { db });
   await app.register(userRoutes, { db });
   await app.register(problemRoutes, { db, executor });
   await app.register(padRoutes, { db, executor, publicOrigin, isAllowedOrigin });

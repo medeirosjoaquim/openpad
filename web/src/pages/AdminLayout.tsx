@@ -18,7 +18,7 @@ export function AdminLayout() {
         <span className="muted small">
           {user?.displayName} · {user?.role}
         </span>
-        {user && !user.managedByInfra && (
+        {user?.provider === 'local' && (
           <button className="btn ghost small" onClick={() => setChangingPassword(true)}>Change password</button>
         )}
         <button

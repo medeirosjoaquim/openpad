@@ -14,3 +14,11 @@ admin_password_hash = "scrypt:32768:8:1:...:..."
 # db_tier          = "db-custom-1-3840"
 # db_availability_type = "REGIONAL"       # HA standby
 # deletion_protection  = true
+
+# Google Workspace single sign-on (optional; the admin password above keeps working)
+# Create a Web OAuth client first (deploy/gcp/README.md, "Single sign-on").
+# oidc_client_id       = "1234567890-abc.apps.googleusercontent.com"
+# oidc_client_secret   = "GOCSPX-..."
+# oidc_allowed_domains = ["example.com"]
+# oidc_admin_emails    = ["cto@example.com"]
+# oidc_auto_provision_role = "interviewer"   # default "": only people added under Users can sign in

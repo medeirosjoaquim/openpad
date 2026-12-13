@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { config } from '../config.ts';
 import { now, type DB } from '../db.ts';
+import { isSsoInfraAdmin } from './oidc.ts';
 import { hashPassword, safeEqual, verifyPassword } from './password.ts';
 import {
   createSession, destroySession, destroyUserSessions, SESSION_COOKIE, sessionUser, upsertUser, type StaffRole, type User,
@@ -31,9 +32,11 @@ export function requireRole(...roles: StaffRole[]) {
 }
 
 export const publicUser = (u: User) => ({
-  id: u.id, username: u.username, displayName: u.display_name, role: u.role,
-  /** The infrastructure-provisioned admin's credentials live in env/secrets, not in the app. */
-  managedByInfra: u.provider === 'password',
+  id: u.id, username: u.username, displayName: u.display_name, role: u.role, email: u.email,
+  /** "password" (infra admin), "local" (password set in the app) or "oidc" (single sign-on). */
+  provider: u.provider,
+  /** The infrastructure-provisioned admins (ADMIN_USERNAME, OIDC_ADMIN_EMAILS) are configured in env/secrets, not in the app. */
+  managedByInfra: u.provider === 'password' || isSsoInfraAdmin(u),
 });
 
 interface LocalUserRow {
@@ -44,7 +47,9 @@ interface LocalUserRow {
 
 export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
   app.get('/api/auth/providers', async () => ({
-    providers: config.authProviders.map((id) => ({ id, label: id === 'password' ? 'Username & password' : id.toUpperCase() })),
+    providers: config.authProviders
+      .filter((id) => id === 'password' || id === 'oidc')
+      .map((id) => ({ id, label: id === 'password' ? 'Username & password' : `Sign in with ${config.oidc.label}` })),
   }));
 
   app.post(
@@ -102,6 +107,7 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
     const token = req.cookies[SESSION_COOKIE];
     const user = await sessionUser(db, token);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
+    if (user.provider === 'oidc') return reply.code(400).send({ error: 'This account signs in with single sign-on and has no password here.' });
     if (user.provider !== 'local') return reply.code(400).send({ error: 'This account is managed by the infrastructure (ADMIN_PASSWORD_HASH).' });
     const parsed = ChangePassword.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'invalid request' });

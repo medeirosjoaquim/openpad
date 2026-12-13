@@ -68,6 +68,12 @@ resource "google_compute_instance" "app" {
       db_name           = google_sql_database.app.name
       db_user           = google_sql_user.app.name
       max_concurrency   = var.max_concurrency
+      sso_enabled       = local.sso_enabled
+      oidc_issuer       = var.oidc_issuer
+      oidc_client_id    = var.oidc_client_id
+      oidc_domains      = join(",", var.oidc_allowed_domains)
+      oidc_admins       = join(",", var.oidc_admin_emails)
+      oidc_auto_role    = var.oidc_auto_provision_role
     })
   }
 

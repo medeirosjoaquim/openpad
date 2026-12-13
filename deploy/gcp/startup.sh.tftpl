@@ -65,7 +65,15 @@ COOKIE_SECURE=true
 TRUST_PROXY=2
 ADMIN_USERNAME=${admin_username}
 ADMIN_PASSWORD_HASH=$(secret admin-password-hash)
-AUTH_PROVIDERS=password
+AUTH_PROVIDERS=${sso_enabled ? "password,oidc" : "password"}
+%{ if sso_enabled ~}
+OIDC_ISSUER=${oidc_issuer}
+OIDC_CLIENT_ID=${oidc_client_id}
+OIDC_CLIENT_SECRET=$(secret oidc-client-secret)
+OIDC_ALLOWED_DOMAINS=${oidc_domains}
+OIDC_ADMIN_EMAILS=${oidc_admins}
+OIDC_AUTO_PROVISION_ROLE=${oidc_auto_role}
+%{ endif ~}
 EXECUTOR_TOKEN=$(secret executor-token)
 EXECUTOR_BACKEND=firecracker
 KVM_GID=$(stat -c %g /dev/kvm)

@@ -112,5 +112,8 @@ export interface StaffUser {
   username: string;
   displayName: string;
   role: 'admin' | 'interviewer';
+  email: string | null;
+  /** password = infra admin, local = app password, oidc = single sign-on */
+  provider: 'password' | 'local' | 'oidc';
   managedByInfra: boolean;
 }
