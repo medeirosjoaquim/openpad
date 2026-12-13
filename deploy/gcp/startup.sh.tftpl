@@ -87,6 +87,8 @@ DB_USER=${db_user}
 DB_PASSWORD=$(secret db-password)
 ENV
 chmod 600 "$DIR/.env"
+# Back to the default: build artifacts (microVM assets) must stay readable by the non-root executor.
+umask 022
 
 cd "$DIR"
 echo "== building sandbox runner images"

@@ -13,7 +13,9 @@ KERNEL_URL="https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/v
 KERNEL_SHA256="e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
 
 [ "$(uname -m)" = "x86_64" ] || { echo "only x86_64 is wired up (adjust URLs for aarch64)"; exit 1; }
+# The executor reads these as a non-root user: set modes explicitly, whatever the caller's umask.
 mkdir -p "$OUT"
+chmod 0755 "$OUT"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -44,6 +46,7 @@ for lang in node python java; do
     mkfs.ext4 -q -d /r -L root -m 0 -O ^has_journal /out/rootfs-${lang}.ext4.tmp \${size}M
     mv /out/rootfs-${lang}.ext4.tmp /out/rootfs-${lang}.ext4
     chown $(id -u):$(id -g) /out/rootfs-${lang}.ext4
+    chmod 0644 /out/rootfs-${lang}.ext4
   "
   docker rm "$cid" >/dev/null
 done
