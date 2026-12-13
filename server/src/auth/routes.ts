@@ -4,6 +4,7 @@ import { config, ssoEnforced } from '../config.ts';
 import { now, type DB } from '../db.ts';
 import { isSsoInfraAdmin } from './oidc.ts';
 import { hashPassword, safeEqual, verifyPassword } from './password.ts';
+import { verifyTotp } from './totp.ts';
 import {
   createSession, destroySession, destroyUserSessions, SESSION_COOKIE, sessionUser, upsertUser, type StaffRole, type User,
 } from './sessions.ts';
@@ -12,7 +13,12 @@ import {
 // response timing does not reveal valid usernames.
 const DUMMY_HASH = 'scrypt:32768:8:1:AAAAAAAAAAAAAAAAAAAAAA==:' + Buffer.alloc(64).toString('base64');
 
-const LoginBody = z.object({ username: z.string().min(1).max(200), password: z.string().min(1).max(1000) });
+const LoginBody = z.object({
+  username: z.string().min(1).max(200),
+  password: z.string().min(1).max(1000),
+  /** 6-digit authenticator code, required for the infra admin when ADMIN_TOTP_SECRET is set. */
+  totp: z.string().trim().max(10).optional(),
+});
 export const PasswordSchema = z.string().min(12, 'Password must be at least 12 characters').max(1000);
 
 /** Any signed-in staff member (admin or interviewer). */
@@ -61,16 +67,33 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
       if (!config.authProviders.includes('password')) return reply.code(404).send({ error: 'password login disabled' });
       const parsed = LoginBody.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: 'invalid request' });
-      const { username, password } = parsed.data;
+      const { username, password, totp } = parsed.data;
 
       let user: User | undefined;
+      let totpStepForNewAdmin: number | null = null;
       if (safeEqual(username, config.admin.username)) {
         // Bootstrap admin: credentials provisioned by the infrastructure.
         const ok = config.admin.passwordHash
           ? await verifyPassword(password, config.admin.passwordHash)
           : Boolean(config.admin.password) && safeEqual(password, config.admin.password!);
+        if (ok && config.admin.totpSecret) {
+          // Second factor. Only asked for after a correct password, so it reveals nothing to a guesser.
+          if (!totp) return reply.code(401).send({ error: 'Enter the 6-digit code from your authenticator app.', totpRequired: true });
+          const step = verifyTotp(config.admin.totpSecret, totp);
+          const row = await db.get<{ id: string }>("SELECT id FROM users WHERE provider = 'password' AND subject = ?", username);
+          // Single use: the step must be newer than the last accepted one (atomic, so two parallel logins can't share a code).
+          const fresh = step !== null && (!row || (await db.run(
+            'UPDATE users SET totp_last_step = ? WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)', step, row.id, step,
+          )).changes === 1);
+          if (!fresh) {
+            req.log.warn({ ip: req.ip }, 'failed login: bad authenticator code');
+            return reply.code(401).send({ error: 'Invalid authenticator code.', totpRequired: true });
+          }
+          if (!row) totpStepForNewAdmin = step;
+        }
         if (ok) {
           user = await upsertUser(db, { provider: 'password', subject: username, username, displayName: username, role: 'admin' });
+          if (totpStepForNewAdmin !== null) await db.run('UPDATE users SET totp_last_step = ? WHERE id = ?', totpStepForNewAdmin, user.id);
           await db.run("UPDATE users SET role = 'admin', disabled = 0 WHERE id = ?", user.id);
           user.role = 'admin';
         }
@@ -91,7 +114,8 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
         return reply.code(401).send({ error: 'Invalid username or password' });
       }
       await createSession(db, user, req, reply);
-      req.log.info({ user: user.username, role: user.role, ip: req.ip }, 'login');
+      // breakGlass: the infrastructure admin signed in (alert on this in production; it should be rare).
+      req.log.info({ user: user.username, role: user.role, ip: req.ip, breakGlass: user.provider === 'password' }, 'login');
       return { user: publicUser(user) };
     },
   );

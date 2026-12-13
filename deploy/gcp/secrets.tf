@@ -18,6 +18,7 @@ locals {
       "admin-password-hash" = var.admin_password_hash
     },
     local.sso_enabled ? { "oidc-client-secret" = var.oidc_client_secret } : {},
+    var.admin_totp_secret != "" ? { "admin-totp-secret" = var.admin_totp_secret } : {},
   )
 }
 

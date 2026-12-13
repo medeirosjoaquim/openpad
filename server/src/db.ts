@@ -199,6 +199,10 @@ const MIGRATIONS: string[] = [
   -- One SSO account per email (emails are stored lower-case).
   CREATE UNIQUE INDEX users_oidc_email ON users(email) WHERE provider = 'oidc';
   `,
+  `
+  -- Last accepted TOTP time step, so a one-time code can't be used twice.
+  ALTER TABLE users ADD COLUMN totp_last_step BIGINT;
+  `,
 ];
 
 async function migrate(db: DB) {

@@ -75,6 +75,7 @@ resource "google_compute_instance" "app" {
       oidc_admins       = join(",", var.oidc_admin_emails)
       oidc_auto_role    = var.oidc_auto_provision_role
       password_login    = var.enforce_sso ? "infra-admin" : "everyone"
+      admin_totp        = var.admin_totp_secret != ""
     })
   }
 

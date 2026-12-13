@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { useAuth } from '../auth';
 
 interface Provider {
@@ -22,6 +22,9 @@ const SSO_ERRORS: Record<string, string> = {
 export function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  /** Set once the server asks for the infra admin's authenticator code. */
+  const [totpStep, setTotpStep] = useState(false);
+  const [totp, setTotp] = useState('');
   const [providers, setProviders] = useState<Provider[] | null>(null);
   /** "infra-admin": staff use SSO; the password form is only the infrastructure admin's break-glass login. */
   const [passwordScope, setPasswordScope] = useState<'everyone' | 'infra-admin'>('everyone');
@@ -50,11 +53,18 @@ export function Login() {
     setBusy(true);
     setError(null);
     try {
-      await api('/api/auth/login', { method: 'POST', body: { username, password } });
+      await api('/api/auth/login', { method: 'POST', body: { username, password, ...(totpStep ? { totp } : {}) } });
       await refresh();
       nav(returnTo, { replace: true });
     } catch (err) {
-      setError((err as Error).message);
+      if (err instanceof ApiError && err.data.totpRequired) {
+        // Password accepted; now the second factor. Only show an error once a code was actually tried.
+        setError(totpStep ? err.message : null);
+        setTotpStep(true);
+        setTotp('');
+      } else {
+        setError((err as Error).message);
+      }
     } finally {
       setBusy(false);
     }
@@ -76,7 +86,24 @@ export function Login() {
           </a>
         )}
         {sso && passwordLogin && <div className="or-divider"><span>{breakGlassOnly ? 'administrator password' : 'or use a password'}</span></div>}
-        {passwordLogin && (
+        {passwordLogin && totpStep && (
+          <label>
+            Authenticator code
+            <input
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              placeholder="123456"
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/\D/g, ''))}
+              required
+            />
+            <span className="muted small">Enter the 6-digit code from your authenticator app.</span>
+          </label>
+        )}
+        {passwordLogin && !totpStep && (
           <>
             <label>
               Username
@@ -95,7 +122,7 @@ export function Login() {
           </button>
         )}
         {passwordLogin && (
-          <button className={`btn block ${sso ? '' : 'primary'}`} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <button className={`btn block ${sso ? '' : 'primary'}`} disabled={busy}>{busy ? 'Signing in…' : totpStep ? 'Verify' : 'Sign in'}</button>
         )}
       </form>
     </div>

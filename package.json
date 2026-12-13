@@ -15,7 +15,8 @@
     "dev:executor": "npm run dev -w executor",
     "dev:server": "npm run dev -w server",
     "dev:web": "npm run dev -w web",
-    "hash-password": "node scripts/hash-password.mjs"
+    "hash-password": "node scripts/hash-password.mjs",
+    "totp-secret": "node scripts/totp-secret.mjs"
   },
   "engines": {
     "node": ">=24"

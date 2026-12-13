@@ -39,6 +39,7 @@ Requires a Linux x86_64 host with KVM (`/dev/kvm`) and Docker Engine 24+ with Co
 cp .env.example .env
 
 # 1. Admin password. Paste the output into ADMIN_PASSWORD_HASH in .env
+#    Recommended: `npm run totp-secret` too, for ADMIN_TOTP_SECRET (authenticator-app code at login)
 npm run hash-password            # or: docker run --rm -it -v "$PWD/scripts:/s" node:24-alpine node /s/hash-password.mjs
 
 # 2. Shared secret between app and executor, and the GID owning /dev/kvm
@@ -185,6 +186,7 @@ Code goes in via stdin, with no bind mounts. Optionally set `SANDBOX_RUNTIME=run
 - Roles are enforced on the server for every route and WebSocket. The UI only hides what the server would refuse anyway.
 - Collaboration uses the server as the authority. Starter code is seeded only by the server, edits are rejected once an interview ends, document size is capped, and a flooding connection is cut off. Notes and hidden tests are sent only to staff connections.
 - Single sign-on uses OIDC with PKCE, single-use browser-bound `state`, a `nonce`, and JWKS-verified ID tokens. Sign-in is restricted to allowed domains (and the Workspace `hd` claim for Google). It is invite-only by default. See [Single sign-on](#single-sign-on-google-workspace).
+- **Two-factor for the infrastructure admin:** with `ADMIN_TOTP_SECRET` set, the break-glass login also needs a 6-digit code from an authenticator app (RFC 6238 TOTP, ±30 s clock drift). The code is asked for only after a correct password, so a guesser learns nothing. Each code works once: a replay is refused even within its 30 seconds. Every infra-admin login is logged with `"breakGlass": true`, so you can alert on it (Cloud Logging: `jsonPayload.breakGlass=true`).
 - Login has a rate limit (10 per 15 min per IP). It does a constant-time comparison and runs a dummy hash for unknown usernames so timing doesn't reveal them.
 - Sessions are 256-bit random tokens, stored only as SHA-256 hashes. Cookies are `HttpOnly`, `SameSite=Strict`, and `Secure` in production. Logout invalidates the session server-side.
 - CSRF protection: every mutating API call must send `X-OpenPad: 1` (cross-site forms can't set it, and cross-origin `fetch` would need CORS, which isn't enabled). It must also come from an allowed `Origin`. WebSocket upgrades are Origin-checked too.
@@ -242,7 +244,8 @@ See [`.env.example`](.env.example). Key variables:
 |---|---|---|
 | `PUBLIC_ORIGIN` | request host | Base URL for candidate links and the allowed Origin |
 | `DATABASE_URL` | – (SQLite) | PostgreSQL connection string. Empty means SQLite in `DATA_DIR` |
-| `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` | `admin` / – | Interviewer login (`npm run hash-password`) |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD_HASH` | `admin` / – | Infrastructure admin login (`npm run hash-password`) |
+| `ADMIN_TOTP_SECRET` | – | Two-factor code for that admin (`npm run totp-secret`). Recommended |
 | `AUTH_PROVIDERS` | `password` | Enabled login methods: `password`, `oidc`, or `password,oidc` |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | – | OAuth client for single sign-on ([setup](#single-sign-on-google-workspace)) |
 | `OIDC_ALLOWED_DOMAINS` | – | Required with SSO: email domains allowed to sign in (Google: Workspace `hd`) |
@@ -284,6 +287,8 @@ Layout:
 
 Interviewers and admins can sign in with Google Workspace (or any OpenID Connect provider) next to the password login. The infrastructure-provisioned admin keeps working with its password, so you always have a way in if the identity provider is misconfigured or down.
 
+**Requirements:** a Google Workspace organization (your company domain). Personal Gmail accounts can't use it: the "Internal" consent screen needs an organization, and OpenPad refuses accounts without a Workspace domain. The OAuth client can only be created in the Cloud console (gcloud can't make this kind of client). It's free.
+
 **1. Create the OAuth client** (Google Cloud console, in a project owned by your Workspace organization):
 1. **Google Auth Platform → Branding/Audience**: set the user type to **Internal**. Then only accounts in your Workspace organization can even reach the consent screen.
 2. **Clients → Create client → Web application**:
@@ -309,7 +314,7 @@ Restart the app. The login page shows **Sign in with Google** above the password
 - **`OIDC_ADMIN_EMAILS`:** these people always sign in as admins. Like the bootstrap admin, their role can't be changed in the app.
 - **`OIDC_AUTO_PROVISION_ROLE=interviewer`:** anyone in `OIDC_ALLOWED_DOMAINS` gets an interviewer account on first sign-in.
 
-**Enforcing SSO.** Once everyone has moved over, set `PASSWORD_LOGIN=infra-admin` (Terraform: `enforce_sso = true`). In-app password accounts then stop working, including their open sessions, and admins can only add people by email. The login page shows just the SSO button, plus a small **Administrator sign-in with password** link for the infrastructure admin (`ADMIN_USERNAME`), which keeps working as the break-glass account. Turning the setting off restores password accounts as they were.
+**Enforcing SSO.** Once everyone has moved over, set `PASSWORD_LOGIN=infra-admin` (Terraform: `enforce_sso = true`). In-app password accounts then stop working, including their open sessions, and admins can only add people by email. The login page shows just the SSO button, plus a small **Administrator sign-in with password** link for the infrastructure admin (`ADMIN_USERNAME`), which keeps working as the break-glass account. Protect that account with an authenticator code (`ADMIN_TOTP_SECRET`, see [Security model](#web-application)). Turning the setting off restores password accounts as they were.
 
 Disabling or deleting an SSO user in **Users** signs them out everywhere and blocks them, just like password users. Accounts can be mixed: some people on SSO, some with app passwords, plus the infra admin.
 

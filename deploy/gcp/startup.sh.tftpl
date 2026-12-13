@@ -65,6 +65,9 @@ COOKIE_SECURE=true
 TRUST_PROXY=2
 ADMIN_USERNAME=${admin_username}
 ADMIN_PASSWORD_HASH=$(secret admin-password-hash)
+%{ if admin_totp ~}
+ADMIN_TOTP_SECRET=$(secret admin-totp-secret)
+%{ endif ~}
 AUTH_PROVIDERS=${sso_enabled ? "password,oidc" : "password"}
 %{ if sso_enabled ~}
 OIDC_ISSUER=${oidc_issuer}

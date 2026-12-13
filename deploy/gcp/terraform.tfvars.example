@@ -4,6 +4,8 @@ domain     = "pad.example.com"
 
 # From the repository root:  npm run hash-password
 admin_password_hash = "scrypt:32768:8:1:...:..."
+# Recommended: two-factor for that admin. From the repository root:  npm run totp-secret
+# admin_totp_secret   = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 # Optional
 # region           = "us-central1"

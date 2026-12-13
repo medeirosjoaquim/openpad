@@ -24,7 +24,7 @@ What gets created:
 | Firewall | Port 8080 only from Google's load-balancer and health-check ranges. Port 22 only from IAP. |
 | Compute Engine VM | `n2-standard-4`, Ubuntu 24.04, **nested virtualization** (needed for Firecracker), Shielded VM, OS Login, a minimal service account. |
 | Cloud SQL PostgreSQL 16 | Private IP only, encrypted connections only, daily backups (14 kept), 7-day point-in-time recovery, deletion protection. |
-| Secret Manager | Executor token and DB password (both generated), your admin password hash, and the SSO client secret if set. Only the VM's service account can read them. |
+| Secret Manager | Executor token and DB password (both generated), your admin password hash, and the admin TOTP secret and SSO client secret if set. Only the VM's service account can read them. |
 | External Application Load Balancer | Global IP, Google-managed certificate, TLS 1.2+ (`MODERN` policy), HTTP→HTTPS redirect, 1 h timeout for WebSockets, request logging. |
 | Cloud Armor (optional, default on) | Per-IP rate limit (1200 requests/min by default). |
 | Cloud DNS record (optional) | Created automatically if you set `dns_managed_zone`. |
@@ -47,7 +47,10 @@ cp terraform.tfvars.example terraform.tfvars
 # Admin password hash (run in the repository root); paste into terraform.tfvars
 (cd ../.. && npm run hash-password)
 
-$EDITOR terraform.tfvars          # project_id, domain, admin_password_hash
+# Recommended: authenticator-app code for that admin; paste ADMIN_TOTP_SECRET's value into admin_totp_secret
+(cd ../.. && npm run totp-secret)
+
+$EDITOR terraform.tfvars          # project_id, domain, admin_password_hash, admin_totp_secret
 
 terraform init
 terraform apply
@@ -86,6 +89,7 @@ By default only people an admin adds under **Users → Add user → Single sign-
 | Deploy a new version | Set `git_ref` (preferably a tag or commit) and `terraform apply`, then run the `redeploy` output command. Startup also re-runs on every reboot. |
 | Logs | SSH with the `ssh` output, then `cd /opt/openpad && sudo docker compose -f docker-compose.yml -f docker-compose.gcp.yml logs -f`. Load balancer logs are in Cloud Logging. |
 | Turn SSO on/off or change who is admin | Edit the `oidc_*` variables, `terraform apply`, redeploy. Unsetting `oidc_client_id` turns SSO off. |
+| Add or replace the admin's authenticator | `npm run totp-secret`, set `admin_totp_secret`, `terraform apply`, redeploy, then add the new key to your app. |
 | Change admin password | `npm run hash-password`, update `admin_password_hash`, `terraform apply`, redeploy. |
 | Rotate executor token / DB password | `terraform apply -replace=random_password.executor_token` (or `random_password.db`), then redeploy. |
 | Database backups | Automatic. Restore or clone from the Cloud SQL console, or to any point in the last 7 days. |

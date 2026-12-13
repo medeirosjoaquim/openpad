@@ -1,3 +1,5 @@
+import { isValidTotpSecret } from './auth/totp.ts';
+
 const env = process.env;
 
 function required(name: string): string {
@@ -42,6 +44,11 @@ export const config = {
     passwordHash: env.ADMIN_PASSWORD_HASH || undefined,
     /** Plain-text password: only allowed outside production, for local development. */
     password: env.ADMIN_PASSWORD || undefined,
+    /**
+     * Base32 TOTP secret (npm run totp-secret). When set, the infra admin's password login also needs
+     * a 6-digit code from an authenticator app.
+     */
+    totpSecret: env.ADMIN_TOTP_SECRET?.replace(/\s/g, '').toUpperCase() || undefined,
   },
   /** Comma-separated list of enabled login methods: "password" and/or "oidc" (single sign-on). */
   authProviders: (env.AUTH_PROVIDERS ?? 'password').split(',').map((s) => s.trim()).filter(Boolean),
@@ -92,6 +99,9 @@ if (config.authProviders.includes('oidc')) {
   if (u.protocol !== 'https:' && !(production === false && ['localhost', '127.0.0.1'].includes(u.hostname))) {
     throw new Error('OIDC_ISSUER must use https.');
   }
+}
+if (config.admin.totpSecret && !isValidTotpSecret(config.admin.totpSecret)) {
+  throw new Error('ADMIN_TOTP_SECRET must be base32 and at least 128 bits. Generate one with: npm run totp-secret');
 }
 if (!['everyone', 'infra-admin'].includes(config.passwordLogin)) throw new Error('PASSWORD_LOGIN must be "everyone" or "infra-admin".');
 if (config.passwordLogin === 'infra-admin' && !config.authProviders.includes('oidc')) {

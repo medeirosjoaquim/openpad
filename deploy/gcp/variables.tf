@@ -120,6 +120,18 @@ variable "enforce_sso" {
   default     = false
 }
 
+variable "admin_totp_secret" {
+  description = "Optional base32 TOTP secret from `npm run totp-secret`. When set, the bootstrap admin also needs a 6-digit authenticator code. Stored in Secret Manager."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.admin_totp_secret == "" || can(regex("^[A-Z2-7]{26,}$", var.admin_totp_secret))
+    error_message = "Expected the base32 value printed by `npm run totp-secret` (at least 128 bits)."
+  }
+}
+
 # ---------------------------------------------------------------- compute
 
 variable "machine_type" {
