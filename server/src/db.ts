@@ -180,6 +180,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN total INTEGER;
   ALTER TABLE pads ADD COLUMN started_at BIGINT;
   `,
+  `
+  -- Sample problems already offered to this install (so deleted samples are not re-created).
+  CREATE TABLE seeded_samples (
+    title TEXT PRIMARY KEY,
+    seeded_at BIGINT NOT NULL
+  );
+  `,
 ];
 
 async function migrate(db: DB) {

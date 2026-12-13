@@ -4,22 +4,25 @@ import { insertProblem } from './routes/problems.ts';
 import { SAMPLE_PROBLEMS } from './samples.ts';
 
 /**
- * First start: insert the sample exercises. Later starts: add languages that newer versions of a
- * sample gained (e.g. TypeScript) without touching anything an interviewer edited.
+ * Seeds the sample problems.
+ *  - A sample this install has never seen is inserted (unless a problem with that title already exists).
+ *  - A sample it has seen is never re-created if an admin deleted it.
+ *  - Existing samples gain languages added in newer versions, without touching interviewer edits.
  */
 export async function seedSamples(db: DB) {
-  const row = await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM problems');
-  if (Number(row?.n ?? 0) === 0) {
-    for (const p of SAMPLE_PROBLEMS) await insertProblem(db, p);
-    return;
-  }
+  const seeded = new Set((await db.all<{ title: string }>('SELECT title FROM seeded_samples')).map((r) => r.title));
   for (const sample of SAMPLE_PROBLEMS) {
-    const existing = await db.get<Parameters<typeof rowToProblem>[0]>('SELECT * FROM problems WHERE title = ?', sample.title);
-    if (!existing) continue;
-    const p = rowToProblem(existing);
-    const missing = Object.entries(sample.languages).filter(([lang]) => !(lang in p.languages));
-    if (!missing.length) continue;
-    const languages = { ...p.languages, ...Object.fromEntries(missing) };
-    await db.run('UPDATE problems SET languages = ?, updated_at = ? WHERE id = ?', JSON.stringify(languages), Date.now(), p.id);
+    const row = await db.get<Parameters<typeof rowToProblem>[0]>('SELECT * FROM problems WHERE title = ?', sample.title);
+    if (!row) {
+      if (!seeded.has(sample.title)) await insertProblem(db, sample);
+    } else {
+      const p = rowToProblem(row);
+      const missing = Object.entries(sample.languages).filter(([lang]) => !(lang in p.languages));
+      if (missing.length) {
+        const languages = { ...p.languages, ...Object.fromEntries(missing) };
+        await db.run('UPDATE problems SET languages = ?, updated_at = ? WHERE id = ?', JSON.stringify(languages), Date.now(), p.id);
+      }
+    }
+    if (!seeded.has(sample.title)) await db.run('INSERT INTO seeded_samples (title, seeded_at) VALUES (?, ?)', sample.title, Date.now());
   }
 }

@@ -11,6 +11,8 @@ import { FirecrackerBackend } from '../src/backends/firecracker.ts';
 import { LANGUAGES, LIMITS, type Language, type Mode } from '../src/languages.ts';
 import { parseOutput, preparePayload } from '../src/protocol.ts';
 
+/** The interview-grade exercises ship with exactly 20 tests per language. */
+const TWENTY_TEST_PROBLEMS = ['Stock Profit', 'Count Islands', 'Trapping Rain Water'];
 const backend = process.env.EXECUTOR_BACKEND === 'firecracker' ? new FirecrackerBackend() : new DockerBackend();
 
 async function run(language: Language, mode: Mode, code: string, tests: string) {
@@ -37,6 +39,7 @@ for (const problem of SAMPLE_PROBLEMS) {
         assert.ok(solution, `missing reference solution for ${problem.title} / ${language}`);
         const r = await run(language, 'test', solution, entry.tests);
         assert.ok(r.tests && r.tests.length > 0, `no test results:\n${r.stderr}`);
+        if (TWENTY_TEST_PROBLEMS.includes(problem.title)) assert.equal(r.tests.length, 20, 'expected 20 tests');
         const failed = r.tests.filter((t) => !t.passed);
         assert.deepEqual(failed, [], `failing tests:\n${JSON.stringify(failed, null, 2)}\n${r.stderr}`);
       });

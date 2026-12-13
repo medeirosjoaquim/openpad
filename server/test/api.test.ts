@@ -246,7 +246,8 @@ describe('pads', () => {
 describe('sample exercises', () => {
   it('ship in all four languages and missing languages are added on upgrade', async () => {
     const problems = (await req('GET', '/api/problems', admin)).json().problems as { id: string; title: string; languages: string[] }[];
-    for (const title of ['Two Sum', 'Balanced Brackets']) {
+    assert.equal(problems.length >= 5, true);
+    for (const title of ['Two Sum', 'Balanced Brackets', 'Stock Profit', 'Count Islands', 'Trapping Rain Water']) {
       const p = problems.find((x) => x.title === title)!;
       assert.deepEqual([...p.languages].sort(), ['java', 'javascript', 'python', 'typescript']);
     }
@@ -260,6 +261,12 @@ describe('sample exercises', () => {
     const after = (await req('GET', `/api/problems/${bb.id}`, admin)).json().problem;
     assert.ok(after.languages.typescript, 'typescript added back');
     assert.match(after.languages.python.tests, /interviewer edit/, 'existing edits are kept');
+    // A deleted sample is not re-created on the next start.
+    const stock = problems.find((x) => x.title === 'Stock Profit')!;
+    assert.equal((await req('DELETE', `/api/problems/${stock.id}`, admin)).statusCode, 200);
+    await seedSamples(db);
+    const titles = (await req('GET', '/api/problems', admin)).json().problems.map((x: { title: string }) => x.title);
+    assert.ok(!titles.includes('Stock Profit'));
   });
 });
 
