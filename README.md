@@ -62,7 +62,7 @@ Open `http://localhost:8080` (or your `PUBLIC_ORIGIN`) and sign in as `ADMIN_USE
 
 ### Deploying on Google Cloud
 
-**Terraform:** [`deploy/gcp`](deploy/gcp) provisions everything. It creates a private VPC with NAT, the Compute Engine VM with nested virtualization, Cloud SQL PostgreSQL (private IP, backups, point-in-time recovery), Secret Manager, and an HTTPS load balancer with a managed certificate and Cloud Armor. It also deploys the app automatically. See [deploy/gcp/README.md](deploy/gcp/README.md). The notes below explain the constraints it is built around.
+**Terraform:** [`deploy/gcp`](deploy/gcp) provisions everything and deploys the app. It is built to **cost money only on interview days**: the Compute Engine VM (nested virtualization, Postgres on its disk with daily snapshots) powers itself off after 30 idle minutes. A small wake-up proxy on Cloud Run (scales to zero) owns the domain and starts the VM again when staff open OpenPad. Code still runs in one throw-away Firecracker microVM per Run/Test click. See [deploy/gcp/README.md](deploy/gcp/README.md). The notes below explain the constraints it is built around.
 
 
 Firecracker needs `/dev/kvm`. On Google Cloud that means a Compute Engine VM with **nested virtualization**, or a bare-metal machine type.

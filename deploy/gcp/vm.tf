@@ -3,11 +3,9 @@ resource "google_service_account" "vm" {
   display_name = "OpenPad VM"
 }
 
-# Least privilege: talk to Cloud SQL through the Auth Proxy, write logs/metrics. Secret access is
-# granted per secret in secrets.tf.
+# Least privilege: write logs/metrics. Secret access is granted per secret in secrets.tf.
 resource "google_project_iam_member" "vm" {
   for_each = toset([
-    "roles/cloudsql.client",
     "roles/logging.logWriter",
     "roles/monitoring.metricWriter",
   ])
@@ -39,7 +37,8 @@ resource "google_compute_instance" "app" {
 
   network_interface {
     subnetwork = google_compute_subnetwork.main.id
-    # No access_config: no public IP. Ingress via the load balancer, SSH via IAP, egress via Cloud NAT.
+    # No access_config: no public IP. Ingress via the wake-up proxy (waker.tf), SSH via IAP, egress via Cloud NAT.
+    # The ephemeral internal IP stays the same across stop/start; the wake-up proxy forwards to it.
   }
 
   shielded_instance_config {
@@ -56,26 +55,25 @@ resource "google_compute_instance" "app" {
   metadata = {
     enable-oslogin         = "TRUE"
     block-project-ssh-keys = "TRUE"
-    # Runs on every boot; re-run by hand after changing git_ref (see README).
+    # Runs on every boot (each wake-up); rebuilds only when the checked-out commit changed.
     startup-script = templatefile("${path.module}/startup.sh.tftpl", {
-      project_id        = var.project_id
-      repo_url          = var.repo_url
-      git_ref           = var.git_ref
-      domain            = var.domain
-      admin_username    = var.admin_username
-      secret_prefix     = var.name
-      cloudsql_instance = google_sql_database_instance.main.connection_name
-      db_name           = google_sql_database.app.name
-      db_user           = google_sql_user.app.name
-      max_concurrency   = var.max_concurrency
-      sso_enabled       = local.sso_enabled
-      oidc_issuer       = var.oidc_issuer
-      oidc_client_id    = var.oidc_client_id
-      oidc_domains      = join(",", var.oidc_allowed_domains)
-      oidc_admins       = join(",", var.oidc_admin_emails)
-      oidc_auto_role    = var.oidc_auto_provision_role
-      password_login    = var.enforce_sso ? "infra-admin" : "everyone"
-      admin_totp        = var.admin_totp_secret != ""
+      project_id             = var.project_id
+      repo_url               = var.repo_url
+      git_ref                = var.git_ref
+      domain                 = var.domain
+      admin_username         = var.admin_username
+      secret_prefix          = var.name
+      idle_minutes           = var.idle_shutdown_minutes
+      connected_idle_minutes = var.idle_shutdown_connected_minutes
+      max_concurrency        = var.max_concurrency
+      sso_enabled            = local.sso_enabled
+      oidc_issuer            = var.oidc_issuer
+      oidc_client_id         = var.oidc_client_id
+      oidc_domains           = join(",", var.oidc_allowed_domains)
+      oidc_admins            = join(",", var.oidc_admin_emails)
+      oidc_auto_role         = var.oidc_auto_provision_role
+      password_login         = var.enforce_sso ? "infra-admin" : "everyone"
+      admin_totp             = var.admin_totp_secret != ""
     })
   }
 
@@ -94,13 +92,32 @@ resource "terraform_data" "nat_ready" {
   input = google_compute_router_nat.nat.id
 }
 
-resource "google_compute_instance_group" "app" {
-  name      = "${var.name}-ig"
-  zone      = var.zone
-  instances = [google_compute_instance.app.self_link]
+# Daily snapshots of the boot disk, which holds the database (Postgres runs on the VM). A stopped VM
+# changes nothing, so snapshots between interview days are nearly free (they are incremental).
+resource "google_compute_resource_policy" "snapshots" {
+  name   = "${var.name}-daily-snapshots"
+  region = var.region
 
-  named_port {
-    name = "http"
-    port = 8080
+  snapshot_schedule_policy {
+    schedule {
+      daily_schedule {
+        days_in_cycle = 1
+        start_time    = "03:00"
+      }
+    }
+    retention_policy {
+      max_retention_days    = var.snapshot_retention_days
+      on_source_disk_delete = "KEEP_AUTO_SNAPSHOTS"
+    }
+    snapshot_properties {
+      labels            = local.labels
+      storage_locations = [var.region]
+    }
   }
+}
+
+resource "google_compute_disk_resource_policy_attachment" "snapshots" {
+  name = google_compute_resource_policy.snapshots.name
+  disk = google_compute_instance.app.name # the boot disk is named after the instance
+  zone = var.zone
 }

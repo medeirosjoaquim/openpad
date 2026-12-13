@@ -10,12 +10,14 @@ admin_password_hash = "scrypt:32768:8:1:...:..."
 # Optional
 # region           = "us-central1"
 # zone             = "us-central1-a"
-# dns_managed_zone = "example-com"        # Cloud DNS zone name, if you want Terraform to create the A record
-# git_ref          = "v1.0.0"              # pin a tag/commit for reproducible deploys
+# dns_managed_zone = "example-com"        # Cloud DNS zone name, if you want Terraform to create the CNAME record
+# git_ref          = "v1.0.0"              # pin a tag/commit: with a branch, a wake-up after a push rebuilds (slow wake)
 # machine_type     = "n2-standard-4"       # Intel series only (nested virtualization)
-# db_tier          = "db-custom-1-3840"
-# db_availability_type = "REGIONAL"       # HA standby
-# deletion_protection  = true
+
+# Sleep between interviews (the VM powers off; staff wake it by opening OpenPad)
+# idle_shutdown_minutes           = 30    # 0 = always on
+# idle_shutdown_connected_minutes = 120   # power off even with a forgotten tab open
+# snapshot_retention_days         = 14    # daily disk snapshots (they hold the database)
 
 # Google Workspace single sign-on (optional; the admin password above keeps working)
 # Create a Web OAuth client first (deploy/gcp/README.md, "Single sign-on").

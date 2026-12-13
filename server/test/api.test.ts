@@ -53,6 +53,23 @@ async function login(username: string, password: string) {
 const req = (method: string, url: string, cookie: string, payload?: unknown) =>
   app.inject({ method: method as 'GET', url, headers: { ...H, cookie }, payload: payload as object });
 
+describe('idle tracking (sleeping deployments)', () => {
+  it('reports idle time to direct requests only, and only real use resets it', async () => {
+    const activity = async () => (await app.inject({ method: 'GET', url: '/internal/activity' })).json() as { idleSeconds: number; connections: number; runs: number };
+    assert.equal((await app.inject({ method: 'GET', url: '/internal/activity', headers: { 'x-forwarded-for': '203.0.113.9' } })).statusCode, 404);
+    const { cookie } = await login('admin', 'test-password-123');
+    await new Promise((r) => setTimeout(r, 1100));
+    await app.inject({ method: 'GET', url: '/healthz' });
+    await app.inject({ method: 'GET', url: '/api/pads' }); // not signed in: doesn't count
+    assert.ok((await activity()).idleSeconds >= 1);
+    assert.equal((await req('GET', '/api/pads', cookie)).statusCode, 200);
+    const a = await activity();
+    assert.equal(a.idleSeconds, 0);
+    assert.equal(a.runs, 0);
+    assert.equal(typeof a.connections, 'number');
+  });
+});
+
 describe('auth & roles', () => {
   it('rejects bad credentials and CSRF-less / cross-origin requests', async () => {
     assert.equal((await login('admin', 'nope')).status, 401);

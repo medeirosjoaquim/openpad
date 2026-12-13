@@ -4,7 +4,7 @@ variable "project_id" {
 }
 
 variable "region" {
-  description = "Region for the VM, Cloud SQL and networking."
+  description = "Region for the VM, the wake-up proxy (Cloud Run) and networking."
   type        = string
   default     = "us-central1"
 }
@@ -27,12 +27,12 @@ variable "name" {
 }
 
 variable "domain" {
-  description = "Public hostname for OpenPad, e.g. pad.example.com. A Google-managed TLS certificate is issued for it once DNS points at the load balancer."
+  description = "Public hostname for OpenPad, e.g. pad.example.com. It is mapped to the wake-up proxy on Cloud Run, which issues a Google-managed TLS certificate once DNS points at it. You must be a verified owner of the domain (see README)."
   type        = string
 }
 
 variable "dns_managed_zone" {
-  description = "Optional Cloud DNS managed zone (name, not DNS name) in this project. If set, the A record for var.domain is created automatically."
+  description = "Optional Cloud DNS managed zone (name, not DNS name) in this project. If set, the CNAME record for var.domain (a subdomain) is created automatically."
   type        = string
   default     = ""
 }
@@ -157,49 +157,35 @@ variable "max_concurrency" {
   default     = 4
 }
 
-# ---------------------------------------------------------------- database
+# ---------------------------------------------------------------- sleep between interviews
 
-variable "db_tier" {
-  description = "Cloud SQL machine tier."
-  type        = string
-  default     = "db-custom-1-3840"
-}
-
-variable "db_availability_type" {
-  description = "ZONAL, or REGIONAL for a high-availability standby."
-  type        = string
-  default     = "ZONAL"
+variable "idle_shutdown_minutes" {
+  description = "Power the VM off after this many minutes with nobody connected and no use. Staff wake it again by opening OpenPad. 0 = never sleep (always on)."
+  type        = number
+  default     = 30
 
   validation {
-    condition     = contains(["ZONAL", "REGIONAL"], var.db_availability_type)
-    error_message = "Must be ZONAL or REGIONAL."
+    condition     = var.idle_shutdown_minutes == 0 || var.idle_shutdown_minutes >= 10
+    error_message = "Use 0 (never) or at least 10 minutes."
   }
 }
 
-variable "db_disk_gb" {
-  description = "Initial Cloud SQL storage (auto-grows)."
+variable "idle_shutdown_connected_minutes" {
+  description = "Power off even with someone still connected (e.g. a forgotten browser tab) after this many minutes without edits, runs or page loads."
   type        = number
-  default     = 20
+  default     = 120
 }
 
-variable "deletion_protection" {
-  description = "Protect the Cloud SQL instance from `terraform destroy`. Set to false only when you really want to delete interview data."
-  type        = bool
-  default     = true
-}
-
-# ---------------------------------------------------------------- edge
-
-variable "enable_cloud_armor" {
-  description = "Attach a Cloud Armor policy with per-IP rate limiting to the load balancer."
-  type        = bool
-  default     = true
-}
-
-variable "rate_limit_per_minute" {
-  description = "Cloud Armor: max HTTP requests per client IP per minute (WebSocket messages are not counted)."
+variable "snapshot_retention_days" {
+  description = "Days to keep the daily boot-disk snapshots (they hold the database)."
   type        = number
-  default     = 1200
+  default     = 14
+}
+
+variable "waker_image" {
+  description = "Container image for the wake-up proxy. Any image with Node 24 and sh works; the proxy's code is passed in, so there is nothing to build."
+  type        = string
+  default     = "docker.io/library/node:24-alpine"
 }
 
 variable "labels" {

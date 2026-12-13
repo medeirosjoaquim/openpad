@@ -1,7 +1,6 @@
 locals {
   labels = merge({ app = "openpad", managed-by = "terraform" }, var.labels)
   # Google Front End / health-check source ranges for external Application Load Balancers.
-  lb_source_ranges = ["35.191.0.0/16", "130.211.0.0/22"]
   # Identity-Aware Proxy TCP forwarding (SSH without public IPs).
   iap_source_range = "35.235.240.0/20"
 }
@@ -9,8 +8,7 @@ locals {
 resource "google_project_service" "apis" {
   for_each = toset([
     "compute.googleapis.com",
-    "sqladmin.googleapis.com",
-    "servicenetworking.googleapis.com",
+    "run.googleapis.com",
     "secretmanager.googleapis.com",
     "iap.googleapis.com",
     "logging.googleapis.com",
@@ -61,11 +59,12 @@ resource "google_compute_router_nat" "nat" {
   }
 }
 
-resource "google_compute_firewall" "lb_to_app" {
-  name          = "${var.name}-allow-lb"
+# The wake-up proxy (Cloud Run, Direct VPC egress) reaches the app from addresses in this subnet.
+resource "google_compute_firewall" "waker_to_app" {
+  name          = "${var.name}-allow-waker"
   network       = google_compute_network.vpc.id
   direction     = "INGRESS"
-  source_ranges = local.lb_source_ranges
+  source_ranges = [google_compute_subnetwork.main.ip_cidr_range]
   target_tags   = ["${var.name}-app"]
 
   allow {
@@ -85,23 +84,4 @@ resource "google_compute_firewall" "iap_ssh" {
     protocol = "tcp"
     ports    = ["22"]
   }
-}
-
-# Private Service Access: Cloud SQL gets a private IP inside this VPC.
-resource "google_compute_global_address" "private_services" {
-  name          = "${var.name}-private-services"
-  purpose       = "VPC_PEERING"
-  address_type  = "INTERNAL"
-  prefix_length = 20
-  network       = google_compute_network.vpc.id
-}
-
-resource "google_service_networking_connection" "private_services" {
-  network                 = google_compute_network.vpc.id
-  service                 = "servicenetworking.googleapis.com"
-  reserved_peering_ranges = [google_compute_global_address.private_services.name]
-  # Google keeps reporting the peering as in use for a while after Cloud SQL is deleted, which makes
-  # `terraform destroy` fail. Abandon it instead: it is removed together with the VPC.
-  deletion_policy = "ABANDON"
-  depends_on      = [google_project_service.apis]
 }

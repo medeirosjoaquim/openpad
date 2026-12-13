@@ -5,6 +5,7 @@ import { requireRole, requireStaff } from '../auth/routes.ts';
 import { SESSION_COOKIE, sessionUser } from '../auth/sessions.ts';
 import { config } from '../config.ts';
 import { now, type DB } from '../db.ts';
+import { activity } from '../activity.ts';
 import type { ExecutionResult, Executor, Language } from '../executor.ts';
 import {
   candidateView, CodeSchema, codeFor, getProblem, LanguageSchema, padLanguages, rowToPad, staffView, testsFor,
@@ -54,6 +55,7 @@ export async function padByToken(db: DB, token: string): Promise<Pad | undefined
  */
 export async function candidatePad(db: DB, token: string): Promise<Pad | undefined> {
   const pad = await padByToken(db, token);
+  if (pad) activity.touch();
   if (pad && pad.status === 'ended' && pad.endedAt !== null && now() - pad.endedAt > config.candidateLinkGraceHours * 3600_000) return undefined;
   return pad;
 }
@@ -126,6 +128,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
     if (inflight.has(pad.id)) return reply.code(429).send({ error: 'A run is already in progress for this pad.' });
 
     inflight.add(pad.id);
+    activity.runStarted();
     await hub.flush(pad.id);
     hub.broadcast(pad.id, { t: 'run', phase: 'start', mode: parsed.data.mode, language, actor: actor.role, actorName: actor.name });
     try {
@@ -147,6 +150,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
       return reply.code(status).send({ error: status === 503 ? 'The code runner is busy, please retry in a moment.' : 'The code runner is unavailable.' });
     } finally {
       inflight.delete(pad.id);
+      activity.runFinished();
     }
   }
 

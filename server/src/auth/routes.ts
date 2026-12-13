@@ -1,3 +1,4 @@
+import { activity } from '../activity.ts';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { config, ssoEnforced } from '../config.ts';
@@ -27,6 +28,7 @@ export function requireStaff(db: DB) {
     const user = await sessionUser(db, req.cookies[SESSION_COOKIE]);
     if (!user) return reply.code(401).send({ error: 'unauthorized' });
     req.user = user;
+    activity.touch();
   };
 }
 

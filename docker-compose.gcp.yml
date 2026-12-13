@@ -1,5 +1,6 @@
-# Google Cloud: the app reaches Cloud SQL (private IP) through the Cloud SQL Auth Proxy, which
-# handles TLS verification and IAM authorization. Used by deploy/gcp (Terraform) on the VM:
+# Optional: run against Cloud SQL (private IP) through the Cloud SQL Auth Proxy, which handles TLS
+# verification and IAM authorization. deploy/gcp no longer uses this (it runs Postgres on the VM so the
+# whole stack can sleep between interviews, see docker-compose.postgres.yml); for a hand-built setup:
 #
 #   docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build
 #

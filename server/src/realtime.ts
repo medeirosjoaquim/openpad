@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
+import { activity } from './activity.ts';
 
 export type Role = 'candidate' | 'interviewer' | 'admin';
 
@@ -80,6 +81,11 @@ export class Hub {
   private store: RoomStore;
   constructor(store: RoomStore) {
     this.store = store;
+    activity.countConnections(() => {
+      let n = 0;
+      for (const room of this.rooms.values()) n += room.clients.size;
+      return n;
+    });
   }
 
   private async room(padId: string): Promise<Room | undefined> {
@@ -235,6 +241,8 @@ export class Hub {
           if (client.updateBytes > UPDATE_BYTES_PER_MINUTE) return false;
           if (!isAllowedUpdate(update, room.languages)) return false;
           Y.applyUpdate(room.doc, update, client);
+          // Edits count as use; awareness doesn't (clients re-send it every 15 s even when idle).
+          activity.touch();
           for (const [name, type] of room.doc.share) {
             if (name.startsWith('code:') && type instanceof Y.Text && type.length > MAX_DOC_CHARS) {
               room.doc.transact(() => type.delete(MAX_DOC_CHARS, type.length - MAX_DOC_CHARS), 'server');

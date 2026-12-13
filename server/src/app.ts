@@ -5,6 +5,7 @@ import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
+import { activity } from './activity.ts';
 import { oidcRoutes } from './auth/oidc.ts';
 import { authRoutes } from './auth/routes.ts';
 import { config } from './config.ts';
@@ -80,6 +81,13 @@ export async function buildApp({ db, executor, logger = true }: { db: DB; execut
   await app.register(padRoutes, { db, executor, publicOrigin, isAllowedOrigin });
 
   app.get('/healthz', async () => ({ ok: true }));
+
+  // For the host's idle-shutdown check (deploy/gcp). Only answered on direct requests: anything that
+  // came through a proxy (the wake-up proxy sets X-Forwarded-For) gets a 404.
+  app.get('/internal/activity', async (req, reply) => {
+    if (req.headers['x-forwarded-for'] !== undefined) return reply.code(404).send({ error: 'not found' });
+    return activity.snapshot();
+  });
 
   if (existsSync(config.webDist)) {
     await app.register(fastifyStatic, { root: config.webDist, wildcard: false, maxAge: '1h' });

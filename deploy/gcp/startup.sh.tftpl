@@ -4,6 +4,9 @@
 set -euo pipefail
 exec > >(tee -a /var/log/openpad-startup.log) 2>&1
 echo "== OpenPad startup $(date -Is)"
+# Tells the idle shutdown (idle-shutdown.sh) not to power off mid-deploy.
+touch /run/openpad-deploying
+trap 'rm -f /run/openpad-deploying' EXIT
 
 PROJECT="${project_id}"
 REPO_URL="${repo_url}"
@@ -61,8 +64,8 @@ umask 077
 cat > "$DIR/.env" <<ENV
 PUBLIC_ORIGIN=https://${domain}
 COOKIE_SECURE=true
-# Google Cloud load balancer: client IP is two hops back (X-Forwarded-For: client, lb).
-TRUST_PROXY=2
+# Requests arrive through the wake-up proxy on Cloud Run, which sets X-Forwarded-For to the client.
+TRUST_PROXY=1
 ADMIN_USERNAME=${admin_username}
 ADMIN_PASSWORD_HASH=$(secret admin-password-hash)
 %{ if admin_totp ~}
@@ -84,22 +87,80 @@ KVM_GID=$(stat -c %g /dev/kvm)
 MAX_CONCURRENCY=${max_concurrency}
 OPENPAD_BIND=0.0.0.0
 OPENPAD_PORT=8080
-CLOUDSQL_INSTANCE=${cloudsql_instance}
-DB_NAME=${db_name}
-DB_USER=${db_user}
-DB_PASSWORD=$(secret db-password)
+POSTGRES_PASSWORD=$(secret db-password)
 ENV
 chmod 600 "$DIR/.env"
 # Back to the default: build artifacts (microVM assets) must stay readable by the non-root executor.
 umask 022
 
 cd "$DIR"
-echo "== building sandbox runner images"
-./scripts/build-runners.sh
-echo "== building Firecracker microVM assets"
-./scripts/build-microvm-assets.sh
+COMPOSE="docker compose -f docker-compose.yml -f docker-compose.postgres.yml"
+STATE=/var/lib/openpad
+mkdir -p "$STATE/migrate"
+HEAD=$(git rev-parse HEAD)
+
+# Waking up from sleep should take about a minute, so only rebuild when the deployed commit changed.
+if [ "$(cat "$STATE/deployed-commit" 2>/dev/null)" = "$HEAD" ] && [ -f microvm/rootfs-java.ext4 ]; then
+  echo "== $HEAD already built: starting"
+  BUILD=""
+else
+  echo "== building sandbox runner images"
+  ./scripts/build-runners.sh
+  echo "== building Firecracker microVM assets"
+  ./scripts/build-microvm-assets.sh
+  BUILD="--build"
+fi
+
+echo "== starting the database"
+$COMPOSE up -d --wait postgres
+
+# One-time move from Cloud SQL (see deploy/gcp/README.md, "Upgrading from Cloud SQL").
+DUMP="$STATE/migrate/cloudsql.dump"
+if [ -f "$DUMP" ]; then
+  $COMPOSE stop app || true
+  tables=$($COMPOSE exec -T postgres psql -U openpad -d openpad -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
+  if [ "$tables" = "0" ]; then
+    echo "== restoring $DUMP"
+    $COMPOSE exec -T postgres pg_restore -U openpad -d openpad --no-owner --no-privileges --exit-on-error <"$DUMP"
+    mv "$DUMP" "$DUMP.restored-$(date +%Y%m%d%H%M%S)"
+  else
+    echo "WARNING: $DUMP not restored: the database already has tables. Restore it by hand if you need it."
+  fi
+fi
+
 echo "== starting OpenPad"
-docker compose -f docker-compose.yml -f docker-compose.gcp.yml up -d --build --remove-orphans
-docker image prune -f >/dev/null
-docker compose -f docker-compose.yml -f docker-compose.gcp.yml ps
+$COMPOSE up -d $BUILD --remove-orphans
+echo "$HEAD" >"$STATE/deployed-commit"
+[ -z "$BUILD" ] || docker image prune -f >/dev/null
+$COMPOSE ps
+
+echo "== idle shutdown: after ${idle_minutes} min without use (0 = never)"
+install -m 0755 deploy/gcp/idle-shutdown.sh /usr/local/sbin/openpad-idle-shutdown
+cat >/etc/default/openpad-idle <<CONF
+IDLE_MINUTES=${idle_minutes}
+CONNECTED_IDLE_MINUTES=${connected_idle_minutes}
+BOOT_GRACE_MINUTES=20
+CONF
+cat >/etc/systemd/system/openpad-idle.service <<'UNIT'
+[Unit]
+Description=Power off when OpenPad is idle
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openpad-idle-shutdown
+UNIT
+cat >/etc/systemd/system/openpad-idle.timer <<'UNIT'
+[Unit]
+Description=Check every minute whether OpenPad is idle
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now openpad-idle.timer
 echo "== OpenPad startup finished $(date -Is)"
