@@ -46,9 +46,43 @@ On boot (every wake-up), the VM checks out the repository at `git_ref` and write
 
 - A Google Cloud project with billing enabled, and permission to create the resources above (Owner, or Editor plus Security Admin, is simplest).
 - `gcloud` signed in (`gcloud auth application-default login`) and Terraform ≥ 1.6.
-- A domain you control, **verified for the account that runs Terraform**: `gcloud domains verify example.com` (opens Search Console). Cloud Run requires this before it will map the domain.
+- A domain you control, verified for the account that runs Terraform. See [Domain](#domain) below.
 - Node 24 locally, to hash the admin password (or use the Docker one-liner in the main README).
 - If your organization restricts `allUsers` IAM bindings (domain-restricted sharing), allow public invocation for this Cloud Run service. The proxy and the app do their own access control.
+
+## Domain
+
+OpenPad is served on your own hostname, for example `pad.example.com`, through a Cloud Run domain mapping. Google requires the following before `terraform apply` can create the mapping.
+
+**1. A domain you control.** A subdomain of a domain you already own is fine and is the simplest option (`pad.example.com`). The `*.run.app` address Cloud Run gives the proxy is not enough on its own. The app's origin checks (cookies, CSRF, WebSockets) are tied to `https://<domain>`.
+
+**2. Verified ownership, by the identity that runs Terraform.** Google only maps domains that the caller has verified in [Search Console](https://search.google.com/search-console):
+
+```bash
+gcloud domains verify example.com      # opens Search Console in the browser
+gcloud domains list-user-verified      # should now list example.com
+```
+
+- Verify the **registered domain** (`example.com`). Its subdomains are then covered.
+- Search Console asks you to add a `TXT` record at your DNS provider. Keep that record: removing it can revoke the verification.
+- Any Google account works, including a personal Gmail one. No Google Workspace is needed.
+- If Terraform runs as a **service account** (CI), add that service account's email as an **Owner** of the property in Search Console (*Settings → Users and permissions*). Verifying with your own account alone is not enough.
+- Without verification, `terraform apply` fails on `google_cloud_run_domain_mapping.app` with a message that the caller is not a verified owner. Verify, then apply again.
+
+**3. A region that supports Cloud Run domain mappings.** Not every region does. The default, `us-central1`, does. If you change `region`, check the current list in the [Cloud Run docs](https://cloud.google.com/run/docs/mapping-custom-domains).
+
+**4. DNS records pointing at Google.**
+
+| Hostname | Record |
+|---|---|
+| Subdomain (`pad.example.com`) | `CNAME` → `ghs.googlehosted.com.` (created for you if `dns_managed_zone` is set) |
+| Apex (`example.com`) | The `A` and `AAAA` records listed in the `dns_records` output |
+
+If the name already has other records (for example an old `A` record from the load-balancer version), remove them. A `CNAME` can't coexist with other records.
+
+**5. Certificate.** Google issues a managed certificate once DNS resolves, usually within 15–60 minutes and occasionally a few hours. Until then the site fails with a TLS error. Check progress with the `certificate_status` output command and wait for `CertificateProvisioned` and `Ready` to be `True`.
+
+**Changing the domain later:** set `domain`, run `terraform apply` (the mapping is replaced), update DNS, then run `redeploy`. `PUBLIC_ORIGIN` on the VM is written from `domain`, so the app needs the redeploy to pick it up. Candidate links already sent out use the old hostname and stop working.
 
 ## Deploy
 
@@ -70,8 +104,8 @@ terraform apply
 
 Then:
 
-1. **DNS:** for a subdomain (`pad.example.com`), create a `CNAME` to `ghs.googlehosted.com.`. Skip this if you set `dns_managed_zone`. For an apex domain, create the records in the `dns_records` output.
-2. **Certificate:** Google issues it once DNS resolves, usually within 15–60 minutes. Check with the `certificate_status` output command.
+1. **DNS:** create the records from [Domain](#domain) step 4. Skip this for a subdomain if you set `dns_managed_zone`.
+2. **Certificate:** Google issues it once DNS resolves (see [Domain](#domain) step 5).
 3. **First boot:** the VM starts right away and builds everything, in about 5–10 minutes. Follow it with the `deploy_logs` output command.
 4. **Wake key:** `terraform output -raw wake_key`. Open the `wake_url` output on each interviewer's browser and enter the key once; the browser remembers it for 180 days. Share the key only with staff.
 5. Open `https://your-domain`, sign in as `admin`, and add interviewers under **Users**.
