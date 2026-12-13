@@ -55,3 +55,6 @@ test-results/
 !*.tfvars.example
 crash.log
 .terraform.tfstate.lock.info
+
+# Property-test failures saved locally by tear (replayed first on the next run)
+.tear-failures/
