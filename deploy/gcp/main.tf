@@ -100,5 +100,8 @@ resource "google_service_networking_connection" "private_services" {
   network                 = google_compute_network.vpc.id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.private_services.name]
-  depends_on              = [google_project_service.apis]
+  # Google keeps reporting the peering as in use for a while after Cloud SQL is deleted, which makes
+  # `terraform destroy` fail. Abandon it instead: it is removed together with the VPC.
+  deletion_policy = "ABANDON"
+  depends_on      = [google_project_service.apis]
 }
