@@ -18,25 +18,55 @@ export interface Client {
   name: string;
   socket: WebSocket;
   awarenessIds: Set<number>;
+  /** Bytes of document updates accepted from this connection in the current window. */
+  updateBytes: number;
+  windowStart: number;
 }
 
 interface Room {
   doc: Y.Doc;
   awareness: awarenessProtocol.Awareness;
   clients: Set<Client>;
+  /** Languages the pad allows: the only `code:<language>` texts clients may create or edit. */
+  languages: Set<string>;
+  /** Awareness (cursor) client ids and the connection that owns each one. */
+  owners: Map<number, Client>;
   readOnly: boolean;
   saveTimer?: NodeJS.Timeout;
 }
 
 export interface RoomStore {
   /** Current code per language and whether the pad still accepts edits. */
-  load(padId: string): Promise<{ codes: Record<string, string>; active: boolean } | undefined>;
+  load(padId: string): Promise<{ codes: Record<string, string>; languages: string[]; active: boolean } | undefined>;
   save(padId: string, codes: Record<string, string>): Promise<void>;
   onError?(e: unknown): void;
 }
 
 const textName = (language: string) => `code:${language}`;
 const MAX_DOC_CHARS = 200_000;
+/** Per connection: document update bytes allowed per minute (a 200k-character paste is well under this). */
+const UPDATE_BYTES_PER_MINUTE = 4 * 1024 * 1024;
+/** A cursor/selection update is tiny; anything bigger is not from our editor. */
+const MAX_AWARENESS_BYTES = 8 * 1024;
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Checks that an update only inserts plain text into the pad's own `code:<language>` texts: no other
+ * root types, no maps or nested types, no embeds. Without this, anyone with a candidate link could grow
+ * the server's memory and the stored pad without bound (other shared types are not size-capped).
+ */
+export function isAllowedUpdate(update: Uint8Array, languages: Set<string>): boolean {
+  const { structs } = Y.decodeUpdate(update);
+  for (const s of structs) {
+    if (!(s instanceof Y.Item)) continue; // GC / Skip: deleted ranges, no content
+    if (!(s.content instanceof Y.ContentString) && !(s.content instanceof Y.ContentDeleted)) return false;
+    if (s.parentSub !== null) return false; // map-style entry
+    const parent = s.parent as unknown;
+    if (parent === null) continue; // positioned by origin: inherits its neighbour's (already checked) parent
+    if (typeof parent !== 'string' || !parent.startsWith('code:') || !languages.has(parent.slice(5))) return false;
+  }
+  return true;
+}
 
 /**
  * Real-time collaboration hub (single instance). Each pad has one Yjs document with a Y.Text per
@@ -69,11 +99,11 @@ export class Hub {
     if (!state) return undefined;
     const doc = new Y.Doc();
     doc.transact(() => {
-      for (const [lang, code] of Object.entries(state.codes)) if (code) doc.getText(textName(lang)).insert(0, code);
+      for (const [lang, code] of Object.entries(state.codes)) if (code && state.languages.includes(lang)) doc.getText(textName(lang)).insert(0, code);
     }, 'server');
     const awareness = new awarenessProtocol.Awareness(doc);
     awareness.setLocalState(null);
-    const room: Room = { doc, awareness, clients: new Set(), readOnly: !state.active };
+    const room: Room = { doc, awareness, clients: new Set(), languages: new Set(state.languages), owners: new Map(), readOnly: !state.active };
 
     doc.on('update', (update: Uint8Array, origin: unknown) => {
       const enc = encoding.createEncoder();
@@ -115,7 +145,7 @@ export class Hub {
     room.saveTimer = undefined;
     const codes: Record<string, string> = {};
     for (const [name, type] of room.doc.share) {
-      if (name.startsWith('code:') && type instanceof Y.Text) codes[name.slice(5)] = type.toString();
+      if (name.startsWith('code:') && room.languages.has(name.slice(5)) && type instanceof Y.Text) codes[name.slice(5)] = type.toString();
     }
     try {
       await this.store.save(padId, codes);
@@ -147,11 +177,12 @@ export class Hub {
   async join(padId: string, socket: WebSocket, role: Role, name: string): Promise<Client | undefined> {
     const room = await this.room(padId);
     if (!room) return undefined;
-    const client: Client = { id: randomUUID(), role, name, socket, awarenessIds: new Set() };
+    const client: Client = { id: randomUUID(), role, name, socket, awarenessIds: new Set(), updateBytes: 0, windowStart: Date.now() };
     room.clients.add(client);
 
     socket.on('close', () => {
       room.clients.delete(client);
+      for (const id of client.awarenessIds) if (room.owners.get(id) === client) room.owners.delete(id);
       awarenessProtocol.removeAwarenessStates(room.awareness, [...client.awarenessIds], null);
       this.presence(padId);
       if (room.clients.size === 0) {
@@ -195,6 +226,14 @@ export class Hub {
           send(client, encoding.toUint8Array(enc));
         } else if (!room.readOnly) {
           const update = decoding.readVarUint8Array(dec);
+          const t = Date.now();
+          if (t - client.windowStart > 60_000) {
+            client.windowStart = t;
+            client.updateBytes = 0;
+          }
+          client.updateBytes += update.length;
+          if (client.updateBytes > UPDATE_BYTES_PER_MINUTE) return false;
+          if (!isAllowedUpdate(update, room.languages)) return false;
           Y.applyUpdate(room.doc, update, client);
           for (const [name, type] of room.doc.share) {
             if (name.startsWith('code:') && type instanceof Y.Text && type.length > MAX_DOC_CHARS) {
@@ -203,7 +242,9 @@ export class Hub {
           }
         }
       } else if (kind === MSG_AWARENESS) {
-        awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(dec), client);
+        const update = sanitizeAwareness(decoding.readVarUint8Array(dec), room, client);
+        if (!update) return false;
+        awarenessProtocol.applyAwarenessUpdate(room.awareness, update, client);
       }
       return true;
     } catch {
@@ -229,9 +270,9 @@ export class Hub {
     this.presence(padId);
   }
 
-  /** Close connections for a pad (e.g. when it is deleted). */
-  kick(padId: string) {
-    for (const c of this.rooms.get(padId)?.clients ?? []) c.socket.close(4004, 'pad closed');
+  /** Close connections for a pad (e.g. when it is deleted), or only those with the given role. */
+  kick(padId: string, role?: Role) {
+    for (const c of this.rooms.get(padId)?.clients ?? []) if (!role || c.role === role) c.socket.close(4004, 'pad closed');
   }
 
   private presence(padId: string) {
@@ -239,6 +280,46 @@ export class Hub {
     const peers = [...(room?.clients ?? [])].map((c) => ({ id: c.id, role: c.role, name: c.name }));
     this.broadcast(padId, { t: 'presence', peers });
   }
+}
+
+/**
+ * Rewrites a client's awareness (cursor) update so it can only describe that client's own cursors, under
+ * the name and role the server knows for the connection: nobody can label a cursor "Interviewer Alice"
+ * or move or hide someone else's. Returns null for a malformed or oversized update.
+ */
+function sanitizeAwareness(update: Uint8Array, room: Room, client: Client): Uint8Array | null {
+  if (update.length > MAX_AWARENESS_BYTES) return null;
+  const dec = decoding.createDecoder(update);
+  const enc = encoding.createEncoder();
+  const count = decoding.readVarUint(dec);
+  if (count > 4) return null;
+  const entries: [number, number, string][] = [];
+  for (let i = 0; i < count; i++) {
+    const id = decoding.readVarUint(dec);
+    const clock = decoding.readVarUint(dec);
+    const raw = JSON.parse(decoding.readVarString(dec)) as unknown;
+    const owner = room.owners.get(id);
+    if (owner && owner !== client) continue; // someone else's cursor
+    if (!owner) {
+      if (client.awarenessIds.size >= 4) continue;
+      room.owners.set(id, client);
+    }
+    let state: Record<string, unknown> | null = null;
+    if (raw && typeof raw === 'object') {
+      const r = raw as { user?: { color?: unknown }; selection?: unknown };
+      const color = typeof r.user?.color === 'string' && COLOR_RE.test(r.user.color) ? r.user.color : undefined;
+      state = { user: { name: client.name, role: client.role, color } };
+      if (r.selection !== undefined) state.selection = r.selection;
+    }
+    entries.push([id, clock, JSON.stringify(state)]);
+  }
+  encoding.writeVarUint(enc, entries.length);
+  for (const [id, clock, state] of entries) {
+    encoding.writeVarUint(enc, id);
+    encoding.writeVarUint(enc, clock);
+    encoding.writeVarString(enc, state);
+  }
+  return encoding.toUint8Array(enc);
 }
 
 function send(c: Client, data: Uint8Array | string) {

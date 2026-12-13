@@ -60,7 +60,7 @@ app.post('/v1/execute', async (req, reply) => {
     const payload = preparePayload(language, mode, code, tests);
     const raw = await backend.run(limits, payload.tar, (payload.timeoutSec + 15) * 1000);
     const durationMs = Date.now() - started;
-    let result: ExecutionResult = parseOutput(raw.stdout, payload.nonce, mode, durationMs);
+    let result: ExecutionResult = parseOutput(raw.stdout, payload, mode, durationMs);
     if (raw.oomKilled) {
       result = { ...result, status: 'oom', stderr: result.stderr + `\n[openpad] Process killed: memory limit (${limits.memoryMb} MB) exceeded.` };
     } else if (result.timedOut) {

@@ -113,6 +113,19 @@ function InterviewerWorkspace({ pad: initialPad, runs: initialRuns }: { pad: Pad
         <h3>Candidate link</h3>
         <CopyField value={pad.candidateUrl} />
         <p className="muted small">Anyone with this link joins as the candidate. Other interviewers can open this interview from their Interviews list.</p>
+        <button
+          className="btn small"
+          onClick={async () => {
+            if (!window.confirm('Create a new candidate link? The current link stops working and a connected candidate is disconnected.')) return;
+            try {
+              setPad((await api<{ pad: Pad }>(`/api/pads/${encodeURIComponent(pad.id)}/link`, { method: 'POST', body: {} })).pad);
+            } catch (e) {
+              window.alert((e as Error).message);
+            }
+          }}
+        >
+          New link
+        </button>
       </section>
       <section>
         <h3>Status</h3>

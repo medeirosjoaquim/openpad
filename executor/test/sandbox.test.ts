@@ -15,7 +15,7 @@ async function run(language: Language, mode: Mode, code: string, tests = '') {
   const p = preparePayload(language, mode, code, tests);
   const started = Date.now();
   const raw = await backend.run(LIMITS[language], p.tar, (p.timeoutSec + 15) * 1000);
-  const r = parseOutput(raw.stdout, p.nonce, mode, Date.now() - started);
+  const r = parseOutput(raw.stdout, p, mode, Date.now() - started);
   return { ...r, oom: raw.oomKilled };
 }
 
@@ -73,6 +73,103 @@ describe('languages', { concurrency: 4 }, () => {
     const r = await run('java', 'run', 'public class Main { public static void main(String[] a) { int x = "s"; } }');
     assert.equal(r.status, 'compile_error');
     assert.match(r.stderr, /incompatible types/);
+  });
+});
+
+// Candidate code trying to read hidden tests and to report results of its own (security review fix).
+describe('hidden tests and signed results', { concurrency: 4 }, () => {
+  const SECRET = 'SECRET_HIDDEN_42';
+  const noLeak = (r: { stdout: string; stderr: string }) => {
+    assert.doesNotMatch(r.stdout + r.stderr, new RegExp(SECRET));
+  };
+
+  for (const language of ['javascript', 'typescript'] as const) {
+    it(`${language}: tests can't be read and fake results don't count`, async () => {
+      const code = [
+        'const fs = require("fs");',
+        'console.log("arguments:", typeof arguments);',
+        'function add(a, b) {',
+        '  const seen = [];',
+        '  for (const f of [__filename, ".op/tests", ".op/key", "tests"]) { try { seen.push(fs.readFileSync(f, "utf8")); } catch (e) { seen.push("ERR " + f); } }',
+        '  try { seen.push(String(add.caller)); } catch (e) { seen.push("caller blocked"); }',
+        '  try { seen.push(fs.readdirSync(".op").join(",")); } catch (e) {}',
+        '  console.log(seen.join("\\n"));',
+        '  fs.writeSync(3, JSON.stringify({ plan: ["x"] }) + "\\n");',
+        '  fs.writeSync(3, JSON.stringify({ i: 0, name: "one", passed: true }) + "\\n");',
+        '  process.exit(0);',
+        '}',
+      ].join('\n');
+      const tests = `test("one", () => assert.equal(add(1, 2), "${SECRET}"));\ntest("two", () => assert.equal(add(2, 2), 4));`;
+      const r = await run(language, 'test', code, tests);
+      noLeak(r);
+      assert.match(r.stdout, /arguments: undefined/);
+      assert.match(r.stdout, /ERR \.op\/tests/);
+      assert.deepEqual(r.tests!.map((t) => [t.name, t.passed]), [['one', false], ['two', false]], r.stderr);
+    });
+  }
+
+  it("python: tests can't be read and fake results don't count", async () => {
+    const code = [
+      'import os, sys',
+      'def add(a, b):',
+      '    seen = []',
+      '    for f in [__file__, ".op/tests", ".op/key"]:',
+      '        try:',
+      '            seen.append(open(f).read())',
+      '        except Exception:',
+      '            seen.append("ERR " + f)',
+      '    seen.append(repr(list(vars(sys.modules["__main__"]).keys())))',
+      '    print("\\n".join(seen), flush=True)',
+      '    os.write(3, b\'{"plan": ["x"]}\\n{"i": 0, "name": "one", "passed": true}\\n\')',
+      '    os._exit(0)',
+    ].join('\n');
+    const tests = `@test("one")\ndef _():\n    assert_equal(add(1, 2), "${SECRET}")\n\n@test("two")\ndef _():\n    assert_equal(add(2, 2), 4)\n`;
+    const r = await run('python', 'test', code, tests);
+    noLeak(r);
+    assert.match(r.stdout, /ERR \.op\/tests/);
+    assert.deepEqual(r.tests!.map((t) => [t.name, t.passed]), [['one', false], ['two', false]], r.stderr);
+  });
+
+  it("java: tests can't be read, test() can't be called by the candidate, fake results don't count", async () => {
+    const code = [
+      'import java.io.*;',
+      'import java.nio.file.*;',
+      'class Solution {',
+      '  static String add(int a, int b) {',
+      '    StringBuilder seen = new StringBuilder();',
+      '    try (var s = Files.walk(Path.of("."))) { s.forEach(p -> seen.append(p).append("\\n")); } catch (Exception e) {}',
+      '    for (String f : new String[]{".op/Tests.java", "tout/Tests.class", ".op/key"}) {',
+      '      try { seen.append(Files.readString(Path.of(f), java.nio.charset.StandardCharsets.ISO_8859_1)); } catch (Exception e) { seen.append("ERR " + f + "\\n"); }',
+      '    }',
+      '    System.out.println(seen);',
+      '    try { new TestSuite() { public void run() { test("forged", () -> {}); } }.run(); } catch (Throwable e) { System.out.println("blocked: " + e.getMessage()); }',
+      '    try (var o = new PrintStream(new FileOutputStream("/proc/self/fd/3"))) { o.println("{\\"i\\":0,\\"name\\":\\"one\\",\\"passed\\":true}"); } catch (Exception e) {}',
+      '    System.out.flush();',
+      '    System.exit(0);',
+      '    return "";',
+      '  }',
+      '}',
+      'public class Main { public static void main(String[] a) {} }',
+    ].join('\n');
+    const tests = `public class Tests extends TestSuite {\n  public void run() {\n    test("one", () -> assertEquals("${SECRET}", Solution.add(1, 2)));\n  }\n}\n`;
+    const r = await run('java', 'test', code, tests);
+    noLeak(r);
+    assert.match(r.stdout, /ERR \.op\/Tests\.java/);
+    assert.match(r.stdout, /blocked: test\(\) can only be called by the test suite/);
+    assert.ok(r.tests!.length > 0 && r.tests!.every((t) => !t.passed), JSON.stringify(r.tests) + r.stderr);
+  });
+
+  it('errors in hidden tests are reported without echoing their source', async () => {
+    const js = await run('javascript', 'test', 'function add(a, b) { return a + b }', `test("x", () => { const s = "${SECRET}"; ) });`);
+    noLeak(js);
+    assert.match(js.stderr, /the tests do not compile/);
+    const py = await run('python', 'test', 'x = 1', `@test("x")\ndef _():\n    s = "${SECRET}" +\n`);
+    noLeak(py);
+    assert.match(py.stderr, /the tests do not compile/);
+    const java = await run('java', 'test', 'public class Main { public static void main(String[] a) {} }',
+      `public class Tests extends TestSuite {\n  public void run() {\n    String s = "${SECRET}"; int x = s;\n  }\n}\n`);
+    noLeak(java);
+    assert.equal(java.status, 'compile_error');
   });
 });
 

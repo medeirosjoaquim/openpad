@@ -3,9 +3,11 @@ import { after, before, describe, it } from 'node:test';
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import WebSocket from 'ws';
+import * as awarenessProtocol from 'y-protocols/awareness';
 import * as syncProtocol from 'y-protocols/sync';
 import * as Y from 'yjs';
 import { buildApp } from '../src/app.ts';
+import { config } from '../src/config.ts';
 import { openMemoryDb } from '../src/db.ts';
 import type { Executor } from '../src/executor.ts';
 import { seedSamples } from '../src/seed.ts';
@@ -243,6 +245,108 @@ describe('pads', () => {
   });
 });
 
+// Security review fixes: what a candidate link may do over the collaboration socket, and link lifetime.
+describe('candidate link hardening', () => {
+  const origin = () => `http://127.0.0.1:${port}`;
+  const sendAwareness = (p: Peer, ids: number[]) => {
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 1);
+    encoding.writeVarUint8Array(enc, awarenessProtocol.encodeAwarenessUpdate(p.awareness, ids));
+    p.ws.send(encoding.toUint8Array(enc));
+  };
+  async function newPad(body: object = { candidateName: 'Grace' }) {
+    const pad = (await req('POST', '/api/pads', alice, body)).json().pad;
+    return { id: pad.id as string, token: pad.candidateUrl.split('/pad/')[1] as string };
+  }
+
+  it('drops a connection that creates other shared types or languages the pad does not allow', async () => {
+    const pyOnly = (await req('POST', '/api/problems', alice, { title: 'py only 2', languages: { python: { starter: 'x = 1\n' } } })).json().problem;
+    const { token } = await newPad({ candidateName: 'Mallory', problemId: pyOnly.id });
+    for (const attack of [
+      (d: Y.Doc) => d.getMap('junk').set('x', 'y'.repeat(1000)),
+      (d: Y.Doc) => d.getText('code:cobol').insert(0, 'junk'),
+      (d: Y.Doc) => d.getText('code:javascript').insert(0, 'not allowed on a Python-only pad'),
+      (d: Y.Doc) => d.getText('code:python').insertEmbed(0, { big: 'object' }),
+    ]) {
+      const p = peer(`ws://127.0.0.1:${port}/api/ws?token=${token}`, origin());
+      await p.synced;
+      attack(p.doc);
+      assert.equal(await p.closed, 4002);
+    }
+    // Plain text in an allowed language is still fine.
+    const ok = peer(`ws://127.0.0.1:${port}/api/ws?token=${token}`, origin());
+    await ok.synced;
+    ok.doc.getText('code:python').insert(0, '# fine\n');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(ok.ws.readyState, ok.ws.OPEN);
+    ok.ws.close();
+  });
+
+  it("labels cursors with the connection's real name and role and protects other people's cursors", async () => {
+    const { id, token } = await newPad({ candidateName: 'Grace' });
+    const cand = peer(`ws://127.0.0.1:${port}/api/ws?token=${token}`, origin());
+    const a = peer(`ws://127.0.0.1:${port}/api/ws?padId=${id}`, origin(), alice);
+    await Promise.all([cand.synced, a.synced]);
+    a.awareness.setLocalStateField('user', { name: 'Alice', role: 'interviewer', color: '#123456' });
+    sendAwareness(a, [a.doc.clientID]);
+    await waitFor(() => cand.awareness.getStates().has(a.doc.clientID));
+
+    cand.awareness.setLocalStateField('user', { name: 'Interviewer Alice', role: 'admin', color: 'red;background:url(x)' });
+    sendAwareness(cand, [cand.doc.clientID]);
+    await waitFor(() => a.awareness.getStates().has(cand.doc.clientID));
+    assert.deepEqual(a.awareness.getStates().get(cand.doc.clientID)!.user, { name: 'Grace', role: 'candidate' });
+
+    // Trying to overwrite Alice's cursor state is ignored.
+    const forged = new awarenessProtocol.Awareness(new Y.Doc());
+    forged.clientID = a.doc.clientID;
+    // A higher clock than Alice's, so a server that didn't check ownership would accept it.
+    for (let i = 0; i < 5; i++) forged.setLocalState({ user: { name: 'hijacked', n: i } });
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 1);
+    encoding.writeVarUint8Array(enc, awarenessProtocol.encodeAwarenessUpdate(forged, [a.doc.clientID]));
+    cand.ws.send(encoding.toUint8Array(enc));
+    forged.destroy();
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(cand.awareness.getStates().get(a.doc.clientID)!.user.name, 'Alice');
+    cand.ws.close();
+    a.ws.close();
+  });
+
+  it('"New link" replaces the candidate link and disconnects the candidate', async () => {
+    const { id, token } = await newPad();
+    const cand = peer(`ws://127.0.0.1:${port}/api/ws?token=${token}`, origin());
+    await cand.synced;
+    const res = await req('POST', `/api/pads/${id}/link`, alice, {});
+    assert.equal(res.statusCode, 200);
+    const fresh = res.json().pad.candidateUrl.split('/pad/')[1];
+    assert.notEqual(fresh, token);
+    assert.equal(await cand.closed, 4004);
+    assert.equal((await app.inject({ url: `/api/c/${token}` })).statusCode, 404);
+    assert.equal((await app.inject({ url: `/api/c/${fresh}` })).statusCode, 200);
+    assert.equal((await app.inject({ method: 'POST', url: `/api/pads/${id}/link`, headers: H, payload: {} })).statusCode, 401);
+  });
+
+  it('a candidate link stops working CANDIDATE_LINK_GRACE_HOURS after the interview ends', async () => {
+    const { id, token } = await newPad();
+    await req('PATCH', `/api/pads/${id}`, alice, { status: 'ended' });
+    assert.equal((await app.inject({ url: `/api/c/${token}` })).statusCode, 200); // within the grace period
+    const saved = config.candidateLinkGraceHours;
+    config.candidateLinkGraceHours = 0;
+    try {
+      await new Promise((r) => setTimeout(r, 5));
+      assert.equal((await app.inject({ url: `/api/c/${token}` })).statusCode, 404);
+      assert.equal((await app.inject({ method: 'POST', url: `/api/c/${token}/run`, headers: H, payload: { mode: 'run' } })).statusCode, 404);
+      const ws = peer(`ws://127.0.0.1:${port}/api/ws?token=${token}`, origin());
+      assert.equal(await ws.closed, 4004);
+      // Reopening the interview brings the link back.
+      await req('PATCH', `/api/pads/${id}`, alice, { status: 'active' });
+      assert.equal((await app.inject({ url: `/api/c/${token}` })).statusCode, 200);
+    } finally {
+      config.candidateLinkGraceHours = saved;
+    }
+  });
+});
+
 describe('sample exercises', () => {
   it('ship in all four languages and missing languages are added on upgrade', async () => {
     const problems = (await req('GET', '/api/problems', admin)).json().problems as { id: string; title: string; languages: string[] }[];
@@ -282,6 +386,8 @@ describe('security headers', () => {
 interface Peer {
   ws: WebSocket;
   doc: Y.Doc;
+  awareness: awarenessProtocol.Awareness;
+  closed: Promise<number>;
   json: any[];
   synced: Promise<void>;
 }
@@ -289,6 +395,9 @@ interface Peer {
 function peer(url: string, origin: string, cookie?: string): Peer {
   const ws = new WebSocket(url, { origin, headers: cookie ? { cookie } : {} });
   const doc = new Y.Doc();
+  const awareness = new awarenessProtocol.Awareness(doc);
+  // Awareness runs a timer: destroy it with the connection so the test process can exit.
+  const closed = new Promise<number>((r) => ws.on('close', (code) => (awareness.destroy(), r(code))));
   const json: any[] = [];
   let resolveSynced!: () => void;
   const synced = new Promise<void>((r) => (resolveSynced = r));
@@ -311,14 +420,16 @@ function peer(url: string, origin: string, cookie?: string): Peer {
       return;
     }
     const dec = decoding.createDecoder(new Uint8Array(data));
-    if (decoding.readVarUint(dec) !== 0) return;
+    const type = decoding.readVarUint(dec);
+    if (type === 1) awarenessProtocol.applyAwarenessUpdate(awareness, decoding.readVarUint8Array(dec), 'remote');
+    if (type !== 0) return;
     const enc = encoding.createEncoder();
     encoding.writeVarUint(enc, 0);
     const kind = syncProtocol.readSyncMessage(dec, enc, doc, 'remote');
     if (encoding.length(enc) > 1) ws.send(encoding.toUint8Array(enc));
     if (kind === syncProtocol.messageYjsSyncStep2) resolveSynced();
   });
-  return { ws, doc, json, synced };
+  return { ws, doc, awareness, closed, json, synced };
 }
 
 async function waitFor(cond: () => boolean, timeoutMs = 3000) {

@@ -18,7 +18,7 @@ const backend = process.env.EXECUTOR_BACKEND === 'firecracker' ? new Firecracker
 async function run(language: Language, mode: Mode, code: string, tests: string) {
   const p = preparePayload(language, mode, code, tests);
   const raw = await backend.run(LIMITS[language], p.tar, (p.timeoutSec + 15) * 1000);
-  return parseOutput(raw.stdout, p.nonce, mode, 0);
+  return parseOutput(raw.stdout, p, mode, 0);
 }
 
 before(async () => {

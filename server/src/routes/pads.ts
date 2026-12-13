@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { requireRole, requireStaff } from '../auth/routes.ts';
 import { SESSION_COOKIE, sessionUser } from '../auth/sessions.ts';
+import { config } from '../config.ts';
 import { now, type DB } from '../db.ts';
 import type { ExecutionResult, Executor, Language } from '../executor.ts';
 import {
@@ -47,6 +48,16 @@ export async function padByToken(db: DB, token: string): Promise<Pad | undefined
   return row ? rowToPad(row) : undefined;
 }
 
+/**
+ * The pad behind a candidate link, unless the link has expired: it keeps working (read-only) for
+ * CANDIDATE_LINK_GRACE_HOURS after the interview ends, then stops.
+ */
+export async function candidatePad(db: DB, token: string): Promise<Pad | undefined> {
+  const pad = await padByToken(db, token);
+  if (pad && pad.status === 'ended' && pad.endedAt !== null && now() - pad.endedAt > config.candidateLinkGraceHours * 3600_000) return undefined;
+  return pad;
+}
+
 async function creatorName(db: DB, pad: Pad): Promise<string | null> {
   if (!pad.createdBy) return null;
   const row = await db.get<{ display_name: string }>('SELECT display_name FROM users WHERE id = ?', pad.createdBy);
@@ -88,7 +99,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
       if (!pad) return undefined;
       const codes: Record<string, string> = { ...(pad.codes as Record<string, string>) };
       if (codes[pad.language] === undefined) codes[pad.language] = codeFor(pad, pad.language);
-      return { codes, active: pad.status === 'active' };
+      return { codes, languages: padLanguages(pad), active: pad.status === 'active' };
     },
     async save(padId, codes) {
       const pad = await padById(db, padId);
@@ -320,6 +331,17 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
       return { tests: pad.tests[parsed.data.language], hasTests: view.hasTests };
     });
 
+    // A new candidate link: the old one stops working and a connected candidate is disconnected.
+    staff.post<{ Params: { id: string } }>('/api/pads/:id/link', async (req, reply) => {
+      const pad = await padById(db, req.params.id);
+      if (!pad) return reply.code(404).send({ error: 'not found' });
+      pad.token = randomBytes(32).toString('base64url');
+      await db.run('UPDATE pads SET token = ?, updated_at = ? WHERE id = ?', pad.token, now(), pad.id);
+      hub.kick(pad.id, 'candidate');
+      await recordEvent(db, pad.id, 'link_rotated', staffActor(req));
+      return { pad: staffView(pad, deps.publicOrigin(req), await creatorName(db, pad)) };
+    });
+
     staff.delete<{ Params: { id: string } }>('/api/pads/:id', { preHandler: requireRole('admin') }, async (req, reply) => {
       hub.kick(req.params.id);
       const res = await db.run('DELETE FROM pads WHERE id = ?', req.params.id);
@@ -336,7 +358,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
 
   // ------------------------------------------------------------------ candidate API (token = capability)
   app.get<{ Params: { token: string } }>('/api/c/:token', async (req, reply) => {
-    const pad = await padByToken(db, req.params.token);
+    const pad = await candidatePad(db, req.params.token);
     if (!pad) return reply.code(404).send({ error: 'Interview not found' });
     return { pad: { ...candidateView(pad), code: currentCode(pad, pad.language) } };
   });
@@ -345,7 +367,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
     '/api/c/:token/run',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: (req: FastifyRequest) => `run:${(req.params as { token: string }).token}` } } },
     async (req, reply) => {
-      const pad = await padByToken(db, req.params.token);
+      const pad = await candidatePad(db, req.params.token);
       if (!pad) return reply.code(404).send({ error: 'Interview not found' });
       return runPad(pad, { role: 'candidate', name: pad.candidateName || 'Candidate' }, req.body, reply);
     },
@@ -371,7 +393,7 @@ export async function padRoutes(app: FastifyInstance, deps: Deps) {
         pad = await padById(db, req.query.padId);
         actor = { role: user.role, name: user.display_name, userId: user.id };
       } else {
-        pad = req.query.token ? await padByToken(db, req.query.token) : undefined;
+        pad = req.query.token ? await candidatePad(db, req.query.token) : undefined;
         actor = { role: 'candidate', name: pad?.candidateName || 'Candidate' };
       }
       if (!pad) return socket.close(4004, 'not found');

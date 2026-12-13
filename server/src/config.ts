@@ -34,6 +34,8 @@ export const config = {
   trustProxy: parseTrustProxy(env.TRUST_PROXY),
   cookieSecure: env.COOKIE_SECURE ? env.COOKIE_SECURE === 'true' : production,
   sessionTtlHours: Number(env.SESSION_TTL_HOURS ?? 12),
+  /** Hours a candidate link keeps working (read-only) after the interview ends. 0 = stops at once. */
+  candidateLinkGraceHours: Number(env.CANDIDATE_LINK_GRACE_HOURS ?? 24),
 
   executorUrl: env.EXECUTOR_URL ?? 'http://127.0.0.1:7070',
   executorToken: required('EXECUTOR_TOKEN'),
@@ -80,6 +82,13 @@ export const config = {
   seedSamples: env.SEED_SAMPLE_PROBLEMS !== 'false',
 };
 
+if (production && !config.publicOrigin) {
+  // Candidate links and the Origin (CSRF / WebSocket) checks would otherwise trust the request's Host header.
+  throw new Error('PUBLIC_ORIGIN is required in production (e.g. https://pad.example.com).');
+}
+if (!Number.isFinite(config.candidateLinkGraceHours) || config.candidateLinkGraceHours < 0) {
+  throw new Error('CANDIDATE_LINK_GRACE_HOURS must be a number of hours (0 or more).');
+}
 if (config.admin.password && !config.admin.passwordHash && production) {
   throw new Error('ADMIN_PASSWORD (plain text) is not allowed in production. Set ADMIN_PASSWORD_HASH (npm run hash-password).');
 }

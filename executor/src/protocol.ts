@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { buildPlan, LIMITS, type Language, type Mode } from './languages.ts';
 import { createTar } from './tar.ts';
 
@@ -23,13 +23,16 @@ export interface ExecutionResult {
 
 export interface Payload {
   nonce: string;
+  /** Per-run secret that signs test result lines (see languages.ts). */
+  resultKey: string;
   tar: Buffer;
   timeoutSec: number;
 }
 
 export function preparePayload(language: Language, mode: Mode, code: string, tests: string): Payload {
   const nonce = 'OPx' + randomBytes(24).toString('hex');
-  const plan = buildPlan(language, mode, code, tests);
+  const resultKey = randomBytes(32).toString('hex');
+  const plan = buildPlan(language, mode, code, tests, resultKey);
   const timeoutSec = LIMITS[language].timeoutSec;
   const tar = createTar({
     ...plan.files,
@@ -37,11 +40,12 @@ export function preparePayload(language: Language, mode: Mode, code: string, tes
     '.op/timeout': String(timeoutSec),
     '.op/run': plan.run,
   });
-  return { nonce, tar, timeoutSec };
+  return { nonce, resultKey, tar, timeoutSec };
 }
 
 /** Parses the sectioned stdout produced by runners/run.sh. */
-export function parseOutput(raw: string, nonce: string, mode: Mode, durationMs: number): ExecutionResult {
+export function parseOutput(raw: string, payload: Pick<Payload, 'nonce' | 'resultKey'>, mode: Mode, durationMs: number): ExecutionResult {
+  const { nonce } = payload;
   const sections: Record<string, string> = {};
   const re = new RegExp(`\\n${nonce}:(out|err|res|meta)\\n`, 'g');
   const marks: { name: string; start: number; end: number }[] = [];
@@ -70,23 +74,11 @@ export function parseOutput(raw: string, nonce: string, mode: Mode, durationMs: 
 
   let tests: TestResult[] | null = null;
   if (mode === 'test') {
-    tests = [];
-    for (const line of (sections.res ?? '').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const r = JSON.parse(line);
-        if (r && typeof r.name === 'string' && typeof r.passed === 'boolean') {
-          tests.push({
-            name: r.name.slice(0, 500),
-            passed: r.passed,
-            error: typeof r.error === 'string' ? r.error.slice(0, 4000) : undefined,
-            durationMs: typeof r.durationMs === 'number' ? r.durationMs : undefined,
-          });
-        }
-      } catch {
-        // ignore malformed lines
-      }
-    }
+    const v = verifiedTests(sections.res ?? '', payload.resultKey);
+    tests = v.tests;
+    // A clean exit always leaves at least the harness's first signed line. None at all means the program
+    // exited before the tests started, or erased the results (e.g. truncated fd 3).
+    if (!v.started && exitCode === 0 && !timedOut) tests.push({ name: '(no test results)', passed: false, error: NO_RESULT });
   }
 
   let status: ExecutionResult['status'] = 'ok';
@@ -105,4 +97,60 @@ export function parseOutput(raw: string, nonce: string, mode: Mode, durationMs: 
     durationMs,
     tests,
   };
+}
+
+const MAX_TESTS = 1000;
+export const NO_RESULT = 'No result: the program exited or stopped the test run before this test finished.';
+
+/**
+ * Reads the signed result lines ("<hex HMAC-SHA256(key, json)> <json>") written by the harness. Lines
+ * without a valid signature are ignored, so the candidate's code can't add results of its own by
+ * writing to fd 3. Tests that were announced (plan) but never reported count as failed, and so does a
+ * run that stopped before its "done" line, so exiting early can't hide failures.
+ */
+function verifiedTests(section: string, key: string): { tests: TestResult[]; started: boolean } {
+  let plan: string[] | null = null;
+  let done = false;
+  let started = false;
+  const byIndex = new Map<number, TestResult>();
+  for (const line of section.split('\n')) {
+    if (line.length < 66 || line[64] !== ' ') continue;
+    const json = line.slice(65);
+    const got = Buffer.from(line.slice(0, 64), 'hex');
+    const want = createHmac('sha256', key).update(json).digest();
+    if (got.length !== want.length || !timingSafeEqual(got, want)) continue;
+    let r: unknown;
+    try {
+      r = JSON.parse(json);
+    } catch {
+      continue;
+    }
+    if (!r || typeof r !== 'object') continue;
+    const o = r as Record<string, unknown>;
+    started = true;
+    if (Array.isArray(o.plan)) {
+      if (plan === null) plan = o.plan.slice(0, MAX_TESTS).map((n) => String(n).slice(0, 500));
+    } else if (o.start === true) {
+      // Java: the suite started (it has no plan up front).
+    } else if (typeof o.done === 'number') {
+      done = true;
+    } else if (Number.isInteger(o.i) && (o.i as number) >= 0 && (o.i as number) < MAX_TESTS && typeof o.name === 'string' && typeof o.passed === 'boolean') {
+      const i = o.i as number;
+      if (byIndex.has(i) || (plan && i >= plan.length)) continue;
+      byIndex.set(i, {
+        name: (plan?.[i] ?? o.name).slice(0, 500),
+        passed: o.passed,
+        error: typeof o.error === 'string' ? o.error.slice(0, 4000) : undefined,
+        durationMs: typeof o.durationMs === 'number' ? o.durationMs : undefined,
+      });
+    }
+  }
+  const count = plan ? plan.length : byIndex.size ? Math.max(...byIndex.keys()) + 1 : 0;
+  const tests: TestResult[] = [];
+  for (let i = 0; i < count; i++) {
+    tests.push(byIndex.get(i) ?? { name: plan?.[i] ?? `test #${i + 1}`, passed: false, error: NO_RESULT });
+  }
+  // Java registers tests as it runs them (no plan): a run that started but never finished gets an explicit failure.
+  if (!plan && !done && started) tests.push({ name: '(test run did not finish)', passed: false, error: NO_RESULT });
+  return { tests, started };
 }
