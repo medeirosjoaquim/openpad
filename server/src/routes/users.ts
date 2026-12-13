@@ -5,7 +5,7 @@ import { hashPassword } from '../auth/password.ts';
 import { isSsoInfraAdmin } from '../auth/oidc.ts';
 import { PasswordSchema, requireRole, requireStaff } from '../auth/routes.ts';
 import { destroyUserSessions } from '../auth/sessions.ts';
-import { config } from '../config.ts';
+import { config, ssoEnforced } from '../config.ts';
 import { now, type DB } from '../db.ts';
 
 interface UserRow {
@@ -85,6 +85,7 @@ export async function userRoutes(app: FastifyInstance, { db }: { db: DB }) {
       req.log.info({ by: req.user!.username, created: b.email, role: b.role }, 'SSO user invited');
       return reply.code(201).send({ user: toApi((await get(id))!) });
     }
+    if (ssoEnforced()) return reply.code(400).send({ error: 'Single sign-on is enforced (PASSWORD_LOGIN=infra-admin): add people by email.' });
     const parsed = CreateUser.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'invalid request' });
     const b = parsed.data;
@@ -108,6 +109,7 @@ export async function userRoutes(app: FastifyInstance, { db }: { db: DB }) {
     if (!u) return reply.code(404).send({ error: 'not found' });
     if (u.provider === 'password') return reply.code(400).send({ error: 'This admin is managed by the infrastructure (env/secrets).' });
     const b = parsed.data;
+    if (b.password && ssoEnforced()) return reply.code(400).send({ error: 'Single sign-on is enforced; passwords are disabled.' });
     if (b.password && u.provider !== 'local') return reply.code(400).send({ error: 'This account signs in with single sign-on and has no password here.' });
     if (b.role && b.role !== u.role && isSsoInfraAdmin(u)) {
       return reply.code(400).send({ error: 'This admin is listed in OIDC_ADMIN_EMAILS (server configuration).' });

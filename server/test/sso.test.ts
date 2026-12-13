@@ -224,6 +224,39 @@ describe('single sign-on (OIDC)', () => {
     assert.equal((await req('GET', '/api/auth/me', admin)).json().user.provider, 'password');
   });
 
+  it('PASSWORD_LOGIN=infra-admin enforces SSO for staff; the infra admin keeps a break-glass password', async () => {
+    const login = (username: string, password: string) =>
+      app.inject({ method: 'POST', url: '/api/auth/login', headers: H, payload: { username, password } });
+    assert.equal((await req('POST', '/api/users', admin, { username: 'carol', displayName: 'Carol', password: 'carol-password-123' })).statusCode, 201);
+    const carolLogin = await login('carol', 'carol-password-123');
+    assert.equal(carolLogin.statusCode, 200);
+    const carol = `op_sid=${carolLogin.cookies.find((c) => c.name === 'op_sid')!.value}`;
+    const carolId = carolLogin.json().user.id;
+
+    config.passwordLogin = 'infra-admin';
+    try {
+      assert.equal((await app.inject({ method: 'GET', url: '/api/auth/providers' })).json().passwordLogin, 'infra-admin');
+      // In-app password accounts: open sessions stop working and new logins are refused like a wrong password.
+      assert.equal((await req('GET', '/api/auth/me', carol)).statusCode, 401);
+      const refused = await login('carol', 'carol-password-123');
+      assert.equal(refused.statusCode, 401);
+      assert.equal(refused.json().error, 'Invalid username or password');
+      // Admins can't create password accounts or set passwords any more; SSO invites still work.
+      assert.equal((await req('POST', '/api/users', admin, { username: 'dave', displayName: 'Dave', password: 'dave-password-1234' })).statusCode, 400);
+      assert.equal((await req('PATCH', `/api/users/${carolId}`, admin, { password: 'another-password-1' })).statusCode, 400);
+      assert.equal((await req('POST', '/api/users', admin, { kind: 'sso', email: 'dave@acme.test', displayName: 'Dave' })).statusCode, 201);
+      // Break-glass: the infra admin's password login and session keep working, and SSO works.
+      assert.equal((await login('admin', 'test-password-123')).statusCode, 200);
+      assert.equal((await req('GET', '/api/auth/me', admin)).statusCode, 200);
+      const dave = await sso({ sub: 's-dave', email: 'dave@acme.test' });
+      assert.equal((await req('GET', '/api/auth/me', dave.cookie)).json().user.provider, 'oidc');
+    } finally {
+      config.passwordLogin = 'everyone';
+    }
+    // Turning enforcement off restores password accounts.
+    assert.equal((await req('GET', '/api/auth/me', carol)).statusCode, 200);
+  });
+
   it('Google: requires the Workspace hd claim, so personal accounts are refused', () => {
     const issuer = config.oidc.issuer;
     config.oidc.issuer = 'https://accounts.google.com';

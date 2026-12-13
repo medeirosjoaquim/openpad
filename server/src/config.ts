@@ -46,6 +46,11 @@ export const config = {
   /** Comma-separated list of enabled login methods: "password" and/or "oidc" (single sign-on). */
   authProviders: (env.AUTH_PROVIDERS ?? 'password').split(',').map((s) => s.trim()).filter(Boolean),
   /**
+   * Who may sign in with a password: "everyone" (default) or "infra-admin" (enforce SSO for staff;
+   * only ADMIN_USERNAME keeps a break-glass password, in-app passwords stop working).
+   */
+  passwordLogin: (env.PASSWORD_LOGIN || 'everyone') as 'everyone' | 'infra-admin',
+  /**
    * Single sign-on via OpenID Connect. Defaults to Google Workspace; any OIDC provider works
    * (Okta, Entra ID, Keycloak...) by changing OIDC_ISSUER.
    */
@@ -88,3 +93,9 @@ if (config.authProviders.includes('oidc')) {
     throw new Error('OIDC_ISSUER must use https.');
   }
 }
+if (!['everyone', 'infra-admin'].includes(config.passwordLogin)) throw new Error('PASSWORD_LOGIN must be "everyone" or "infra-admin".');
+if (config.passwordLogin === 'infra-admin' && !config.authProviders.includes('oidc')) {
+  throw new Error('PASSWORD_LOGIN=infra-admin enforces single sign-on: add "oidc" to AUTH_PROVIDERS.');
+}
+/** True when in-app (non-infra) password accounts are switched off in favour of SSO. */
+export const ssoEnforced = () => config.passwordLogin === 'infra-admin';

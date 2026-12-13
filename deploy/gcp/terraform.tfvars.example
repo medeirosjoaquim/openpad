@@ -22,3 +22,4 @@ admin_password_hash = "scrypt:32768:8:1:...:..."
 # oidc_allowed_domains = ["example.com"]
 # oidc_admin_emails    = ["cto@example.com"]
 # oidc_auto_provision_role = "interviewer"   # default "": only people added under Users can sign in
+# enforce_sso          = true                  # staff must use SSO; only `admin` keeps a (break-glass) password

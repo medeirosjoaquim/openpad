@@ -114,6 +114,12 @@ variable "oidc_auto_provision_role" {
   }
 }
 
+variable "enforce_sso" {
+  description = "Staff must use SSO: in-app password accounts stop working. The bootstrap admin keeps its password as a break-glass login."
+  type        = bool
+  default     = false
+}
+
 # ---------------------------------------------------------------- compute
 
 variable "machine_type" {

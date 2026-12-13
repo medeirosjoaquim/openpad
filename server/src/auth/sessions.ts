@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { config } from '../config.ts';
+import { config, ssoEnforced } from '../config.ts';
 import { now, type DB } from '../db.ts';
 
 export const SESSION_COOKIE = 'op_sid';
@@ -70,7 +70,9 @@ export async function sessionUser(db: DB, token: string | undefined): Promise<Us
      JOIN users u ON u.id = s.user_id WHERE s.id_hash = ? AND s.expires_at > ? AND u.disabled = 0`,
     sha256(token), now(),
   );
-  return row ? { ...row } : undefined;
+  // With SSO enforced, in-app password accounts lose access immediately, including open sessions.
+  if (!row || (row.provider === 'local' && ssoEnforced())) return undefined;
+  return { ...row };
 }
 
 export async function destroySession(db: DB, token: string | undefined, reply: FastifyReply) {

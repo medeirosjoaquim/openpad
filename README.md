@@ -248,6 +248,7 @@ See [`.env.example`](.env.example). Key variables:
 | `OIDC_ALLOWED_DOMAINS` | – | Required with SSO: email domains allowed to sign in (Google: Workspace `hd`) |
 | `OIDC_ADMIN_EMAILS` | – | SSO users who are always admins |
 | `OIDC_AUTO_PROVISION_ROLE` | – (invite only) | `interviewer` to create accounts for anyone in the allowed domains |
+| `PASSWORD_LOGIN` | `everyone` | `infra-admin` enforces SSO for staff; only `ADMIN_USERNAME` keeps a password |
 | `OIDC_ISSUER` / `OIDC_LABEL` | Google / `Google` | Another OIDC provider and its button text |
 | `SESSION_TTL_HOURS` | `12` | Admin session lifetime |
 | `COOKIE_SECURE`, `TRUST_PROXY` | prod: `true` / `false` | Settings for running behind a TLS proxy |
@@ -307,6 +308,8 @@ Restart the app. The login page shows **Sign in with Google** above the password
 - **Invite (default):** an admin goes to **Users → Add user → Single sign-on** and enters the person's work email and role. On first sign-in the account is linked to their Google identity (the stable `sub` claim). After that, renaming their email doesn't break it, and a different identity that later claims the same email is refused.
 - **`OIDC_ADMIN_EMAILS`:** these people always sign in as admins. Like the bootstrap admin, their role can't be changed in the app.
 - **`OIDC_AUTO_PROVISION_ROLE=interviewer`:** anyone in `OIDC_ALLOWED_DOMAINS` gets an interviewer account on first sign-in.
+
+**Enforcing SSO.** Once everyone has moved over, set `PASSWORD_LOGIN=infra-admin` (Terraform: `enforce_sso = true`). In-app password accounts then stop working, including their open sessions, and admins can only add people by email. The login page shows just the SSO button, plus a small **Administrator sign-in with password** link for the infrastructure admin (`ADMIN_USERNAME`), which keeps working as the break-glass account. Turning the setting off restores password accounts as they were.
 
 Disabling or deleting an SSO user in **Users** signs them out everywhere and blocks them, just like password users. Accounts can be mixed: some people on SSO, some with app passwords, plus the infra admin.
 

@@ -228,3 +228,4 @@ label input, label select { color: var(--text); }
 .or-divider::before, .or-divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
 .segmented { display: flex; gap: 4px; }
 .segmented .btn { flex: 1; justify-content: center; }
+.login > .btn.ghost.small { align-self: center; color: var(--muted); }

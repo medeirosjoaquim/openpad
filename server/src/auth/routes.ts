@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { config } from '../config.ts';
+import { config, ssoEnforced } from '../config.ts';
 import { now, type DB } from '../db.ts';
 import { isSsoInfraAdmin } from './oidc.ts';
 import { hashPassword, safeEqual, verifyPassword } from './password.ts';
@@ -50,6 +50,8 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
     providers: config.authProviders
       .filter((id) => id === 'password' || id === 'oidc')
       .map((id) => ({ id, label: id === 'password' ? 'Username & password' : `Sign in with ${config.oidc.label}` })),
+    /** "infra-admin": staff must use SSO; the password form is only the infrastructure admin's break-glass login. */
+    passwordLogin: config.passwordLogin,
   }));
 
   app.post(
@@ -72,6 +74,9 @@ export async function authRoutes(app: FastifyInstance, { db }: { db: DB }) {
           await db.run("UPDATE users SET role = 'admin', disabled = 0 WHERE id = ?", user.id);
           user.role = 'admin';
         }
+      } else if (ssoEnforced()) {
+        // SSO is enforced: in-app passwords are off. Same work and answer as a wrong password.
+        await verifyPassword(password, DUMMY_HASH);
       } else {
         // Accounts created by an admin in the app.
         const row = await db.get<LocalUserRow>("SELECT id, password_hash, disabled FROM users WHERE provider = 'local' AND username = ?", username);

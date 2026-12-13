@@ -23,6 +23,9 @@ export function Login() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [providers, setProviders] = useState<Provider[] | null>(null);
+  /** "infra-admin": staff use SSO; the password form is only the infrastructure admin's break-glass login. */
+  const [passwordScope, setPasswordScope] = useState<'everyone' | 'infra-admin'>('everyone');
+  const [showBreakGlass, setShowBreakGlass] = useState(false);
   const [params] = useSearchParams();
   const ssoError = params.get('sso_error');
   const [error, setError] = useState<string | null>(ssoError ? (SSO_ERRORS[ssoError] ?? 'Sign-in failed.') : null);
@@ -34,8 +37,11 @@ export function Login() {
   const returnTo = from && from.startsWith('/admin') ? from : '/admin';
 
   useEffect(() => {
-    api<{ providers: Provider[] }>('/api/auth/providers')
-      .then((r) => setProviders(r.providers))
+    api<{ providers: Provider[]; passwordLogin?: 'everyone' | 'infra-admin' }>('/api/auth/providers')
+      .then((r) => {
+        setProviders(r.providers);
+        setPasswordScope(r.passwordLogin ?? 'everyone');
+      })
       .catch(() => setProviders([{ id: 'password', label: 'Username & password' }]));
   }, []);
 
@@ -55,7 +61,8 @@ export function Login() {
   }
 
   const sso = providers?.find((p) => p.id === 'oidc');
-  const passwordLogin = providers?.some((p) => p.id === 'password');
+  const breakGlassOnly = Boolean(sso) && passwordScope === 'infra-admin';
+  const passwordLogin = providers?.some((p) => p.id === 'password') && (!breakGlassOnly || showBreakGlass);
 
   return (
     <div className="center-page">
@@ -68,12 +75,12 @@ export function Login() {
             {sso.label}
           </a>
         )}
-        {sso && passwordLogin && <div className="or-divider"><span>or use a password</span></div>}
+        {sso && passwordLogin && <div className="or-divider"><span>{breakGlassOnly ? 'administrator password' : 'or use a password'}</span></div>}
         {passwordLogin && (
           <>
             <label>
               Username
-              <input autoFocus={!sso} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+              <input autoFocus={!sso || breakGlassOnly} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
             </label>
             <label>
               Password
@@ -82,6 +89,11 @@ export function Login() {
           </>
         )}
         {error && <div className="form-error">{error}</div>}
+        {breakGlassOnly && !showBreakGlass && (
+          <button type="button" className="btn ghost small" onClick={() => setShowBreakGlass(true)}>
+            Administrator sign-in with password
+          </button>
+        )}
         {passwordLogin && (
           <button className={`btn block ${sso ? '' : 'primary'}`} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         )}

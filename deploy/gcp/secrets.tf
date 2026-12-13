@@ -26,6 +26,10 @@ check "sso_config" {
     condition     = !local.sso_enabled || (var.oidc_client_secret != "" && length(var.oidc_allowed_domains) > 0)
     error_message = "With oidc_client_id set, also set oidc_client_secret and oidc_allowed_domains."
   }
+  assert {
+    condition     = !var.enforce_sso || local.sso_enabled
+    error_message = "enforce_sso needs single sign-on configured (oidc_client_id and friends)."
+  }
 }
 
 resource "google_secret_manager_secret" "app" {

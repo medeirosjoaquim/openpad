@@ -25,9 +25,14 @@ export function Users() {
   const [resetFor, setResetFor] = useState<UserRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ssoEnabled, setSsoEnabled] = useState(false);
+  /** PASSWORD_LOGIN=infra-admin: in-app password accounts are switched off. */
+  const [ssoEnforced, setSsoEnforced] = useState(false);
 
   useEffect(() => {
-    api<{ providers: { id: string }[] }>('/api/auth/providers').then((r) => setSsoEnabled(r.providers.some((p) => p.id === 'oidc')));
+    api<{ providers: { id: string }[]; passwordLogin?: string }>('/api/auth/providers').then((r) => {
+      setSsoEnabled(r.providers.some((p) => p.id === 'oidc'));
+      setSsoEnforced(r.passwordLogin === 'infra-admin');
+    });
   }, []);
 
   const load = () => api<{ users: UserRow[] }>('/api/users').then((r) => setUsers(r.users));
@@ -77,7 +82,11 @@ export function Users() {
             <tr key={u.id}>
               <td>{u.displayName}{u.id === me?.id && <span className="muted small"> (you)</span>}</td>
               <td className="muted">{u.username}</td>
-              <td className="muted">{u.provider === 'oidc' ? 'Single sign-on' : u.provider === 'password' ? 'Infra password' : 'Password'}</td>
+              <td className="muted">
+                {u.provider === 'oidc' ? 'Single sign-on' : u.provider === 'password' ? 'Infra password' : ssoEnforced ? (
+                  <span title="PASSWORD_LOGIN=infra-admin: this account can't sign in. Invite them by email instead.">Password (off)</span>
+                ) : 'Password'}
+              </td>
               <td>
                 {u.managedByInfra ? (
                   <span title={u.provider === 'oidc' ? 'Listed in OIDC_ADMIN_EMAILS (server configuration)' : 'Provisioned from the server configuration (ADMIN_USERNAME / ADMIN_PASSWORD_HASH)'}>admin · infra</span>
@@ -97,7 +106,7 @@ export function Users() {
               <td className="row end">
                 {!u.managedByInfra && (
                   <>
-                    {u.provider === 'local' && <button className="btn small ghost" onClick={() => setResetFor(u)}>Reset password</button>}
+                    {u.provider === 'local' && !ssoEnforced && <button className="btn small ghost" onClick={() => setResetFor(u)}>Reset password</button>}
                     {u.id !== me?.id && (
                       <>
                         <button className="btn small ghost" onClick={() => patch(u, { disabled: !u.disabled })}>{u.disabled ? 'Enable' : 'Disable'}</button>
@@ -111,7 +120,7 @@ export function Users() {
           ))}
         </tbody>
       </table>
-      {showNew && <NewUser ssoEnabled={ssoEnabled} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void load(); }} />}
+      {showNew && <NewUser ssoEnabled={ssoEnabled} ssoEnforced={ssoEnforced} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void load(); }} />}
       {resetFor && <ResetPassword user={resetFor} onClose={() => setResetFor(null)} />}
     </div>
   );
@@ -122,7 +131,7 @@ function generatePassword() {
   return btoa(String.fromCharCode(...bytes)).replace(/[+/=]/g, '').slice(0, 18);
 }
 
-function NewUser({ ssoEnabled, onClose, onCreated }: { ssoEnabled: boolean; onClose: () => void; onCreated: () => void }) {
+function NewUser({ ssoEnabled, ssoEnforced, onClose, onCreated }: { ssoEnabled: boolean; ssoEnforced: boolean; onClose: () => void; onCreated: () => void }) {
   const [kind, setKind] = useState<'sso' | 'password'>(ssoEnabled ? 'sso' : 'password');
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -167,7 +176,7 @@ function NewUser({ ssoEnabled, onClose, onCreated }: { ssoEnabled: boolean; onCl
     <div className="modal-backdrop" onClick={onClose}>
       <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2>Add user</h2>
-        {ssoEnabled && (
+        {ssoEnabled && !ssoEnforced && (
           <div className="segmented">
             <button type="button" className={`btn small ${kind === 'sso' ? 'primary' : ''}`} onClick={() => setKind('sso')}>Single sign-on</button>
             <button type="button" className={`btn small ${kind === 'password' ? 'primary' : ''}`} onClick={() => setKind('password')}>Password</button>

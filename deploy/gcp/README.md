@@ -73,6 +73,7 @@ Optional: lets interviewers sign in with Google Workspace. The `admin` password 
    oidc_allowed_domains = ["example.com"]
    oidc_admin_emails    = ["cto@example.com"]   # optional: always admin
    # oidc_auto_provision_role = "interviewer"   # optional: anyone in the domain gets an interviewer account
+   # enforce_sso          = true                  # optional: SSO only for staff; `admin` keeps its break-glass password
    ```
 4. Run `terraform apply`, then the `redeploy` output command.
 

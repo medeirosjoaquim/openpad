@@ -73,6 +73,7 @@ OIDC_CLIENT_SECRET=$(secret oidc-client-secret)
 OIDC_ALLOWED_DOMAINS=${oidc_domains}
 OIDC_ADMIN_EMAILS=${oidc_admins}
 OIDC_AUTO_PROVISION_ROLE=${oidc_auto_role}
+PASSWORD_LOGIN=${password_login}
 %{ endif ~}
 EXECUTOR_TOKEN=$(secret executor-token)
 EXECUTOR_BACKEND=firecracker
